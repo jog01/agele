@@ -263,7 +263,6 @@ async function repriceDemoFills(db: Db, userId: string) {
       .from(trades)
       .where(and(eq(trades.userId, userId), like(trades.signature, "demo:%")))
       .orderBy(asc(trades.createdAt), asc(trades.executedAt), asc(trades.id));
-    if (!fills.some(({ solPriceUsd }) => solPriceUsd === null)) return;
     const balances = new Map<string, { quantity: bigint; costBasisUsd: bigint; realizedPnlUsd: bigint }>();
     for (const fill of fills) {
       const time = fill.executedAt.getTime() / 1000;
@@ -284,13 +283,26 @@ async function repriceDemoFills(db: Db, userId: string) {
         balance.realizedPnlUsd += realized;
       }
       balances.set(fill.mint, balance);
+      const priceUsd = divide(usd, amount);
+      const cap = marketCapUsd.toFixed(2);
+      if (
+        decimal(fill.quoteAmountUsd) === usd &&
+        fill.solPriceUsd !== null &&
+        decimal(fill.solPriceUsd) === solPriceUsd &&
+        decimal(fill.priceUsd) === priceUsd &&
+        fill.marketCapUsd !== null &&
+        decimal(fill.marketCapUsd) === decimal(cap) &&
+        fill.realizedPnlUsd !== null &&
+        decimal(fill.realizedPnlUsd) === realized
+      )
+        continue;
       await tx
         .update(trades)
         .set({
           quoteAmountUsd: formatDecimal(usd),
           solPriceUsd: formatDecimal(solPriceUsd),
-          priceUsd: formatDecimal(divide(usd, amount)),
-          marketCapUsd: marketCapUsd.toFixed(2),
+          priceUsd: formatDecimal(priceUsd),
+          marketCapUsd: cap,
           realizedPnlUsd: formatDecimal(realized),
         })
         .where(eq(trades.id, fill.id));
@@ -303,7 +315,13 @@ async function repriceDemoFills(db: Db, userId: string) {
           costBasisUsd: formatDecimal(balance.costBasisUsd),
           realizedPnlUsd: formatDecimal(balance.realizedPnlUsd),
         })
-        .where(and(eq(positions.userId, userId), eq(positions.mint, mint)));
+        .where(
+          and(
+            eq(positions.userId, userId),
+            eq(positions.mint, mint),
+            sql`(${positions.quantity}, ${positions.costBasisUsd}, ${positions.realizedPnlUsd}) is distinct from (${formatDecimal(balance.quantity)}::numeric, ${formatDecimal(balance.costBasisUsd)}::numeric, ${formatDecimal(balance.realizedPnlUsd)}::numeric)`,
+          ),
+        );
     }
   });
 }

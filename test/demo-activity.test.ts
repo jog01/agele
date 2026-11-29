@@ -2,13 +2,13 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { and, eq, inArray, like, lte } from "drizzle-orm";
 import { getDb } from "../src/db/client";
 import { seedDemoActivity, seedSocialDemo } from "../src/db/seed-social";
-import { portfolioSnapshots, publicPortfolioHourly, trades, users } from "../src/models";
+import { portfolioSnapshots, positions, publicPortfolioHourly, trades, users } from "../src/models";
 import { InMemoryFollowRepository } from "../src/repositories/follow.repository";
 import { PgPositionLeaderboardRepository } from "../src/repositories/position-leaderboard.repository";
 import { PgSocialRepository } from "../src/repositories/social.repository";
 import { demoPrice } from "../src/services/market-data/demo-replay";
 import { PositionLeaderboardService } from "../src/services/position-leaderboard.service";
-import { socialDemoFixture } from "./helpers";
+import { SOL, socialDemoFixture } from "./helpers";
 
 const DAY = 86_400_000;
 const now = Date.now();
@@ -85,6 +85,23 @@ describe("seedDemoActivity on a demo store seeded ten days ago", () => {
     expect(await repository.discussionMint(target)).toBe(target.mint);
     const after = await db.select().from(trades).where(inArray(trades.signature, ids));
     expect(after.map((fill) => fill.executedAt.getTime())).toEqual([at, at]);
+  });
+
+  it("refreshes stale USD values even when the demo fill already has a SOL quote", async () => {
+    const [fill] = await db.select().from(trades).where(eq(trades.signature, "demo:northstar:0"));
+    const predicate = and(eq(positions.userId, fill!.userId), eq(positions.mint, fill!.mint));
+    const [original] = await db.select().from(positions).where(predicate);
+    await db
+      .update(trades)
+      .set({ solPriceUsd: "1", quoteAmountUsd: "1", priceUsd: "1" })
+      .where(eq(trades.id, fill!.id));
+    await db.update(positions).set({ costBasisUsd: "1" }).where(predicate);
+    await seedSocialDemo(db, now);
+    const [updated] = await db.select().from(trades).where(eq(trades.id, fill!.id));
+    expect(Number(updated!.solPriceUsd)).toBe(demoPrice(SOL, fill!.executedAt.getTime() / 1000)!);
+    expect(updated!.quoteAmountUsd).toBe(fill!.quoteAmountUsd);
+    const [position] = await db.select().from(positions).where(predicate);
+    expect(position!.costBasisUsd).toBe(original!.costBasisUsd);
   });
 
   it("recomputes both old daily and hourly USD snapshots from replay, without touching live history", async () => {
