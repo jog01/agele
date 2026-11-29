@@ -134,6 +134,13 @@
       "when": 1795947627324,
       "tag": "0018_trade_execution_order",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795947868309,
+      "tag": "0019_trade_fill_sequence",
+      "breakpoints": true
     }
   ]
 }

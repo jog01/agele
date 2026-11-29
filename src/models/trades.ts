@@ -21,6 +21,7 @@ export const trades = pgTable(
   "trades",
   {
     id: uuid().primaryKey().defaultRandom(),
+    fillSequence: bigserial({ mode: "bigint" }).notNull(),
     userId: uuid()
       .notNull()
       .references(() => users.id),

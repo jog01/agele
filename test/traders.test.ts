@@ -690,4 +690,65 @@ describe("public trader profiles", () => {
       transactions: [{ side: "sell", realizedPnlUsd: 50 }, { side: "buy" }],
     });
   });
+
+  it("keeps a full exit separate from a reentry at the same chain key and timestamp", async () => {
+    const at = new Date(FIXED_NOW - 60_000);
+    const common = {
+      userId: ids[3]!,
+      mint,
+      walletAddress: wallets[3]!,
+      tokenAmount: "10",
+      priceUsd: "10",
+      slot: 101,
+      transactionIndex: 3,
+      eventIndex: 1,
+      createdAt: at,
+    };
+    const positionId = crypto.randomUUID();
+    const route = `/positions/${mint}`;
+    await db.insert(schema.trades).values([
+      {
+        ...common,
+        id: positionId,
+        side: "buy",
+        quoteAmountUsd: "100",
+        signature: crypto.randomUUID(),
+        executedAt: new Date(at.getTime() - 1000),
+        eventIndex: 0,
+      },
+      {
+        ...common,
+        id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        side: "sell",
+        quoteAmountUsd: "150",
+        signature: crypto.randomUUID(),
+        executedAt: at,
+      },
+      {
+        ...common,
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        side: "buy",
+        quoteAmountUsd: "200",
+        signature: crypto.randomUUID(),
+        executedAt: at,
+      },
+    ]);
+    const closed = await request(wallets[3], `${route}?positionId=${positionId}`);
+    expect(closed.status).toBe(200);
+    expect(await closed.json()).toMatchObject({
+      closedAt: at.getTime() / 1000,
+      quantity: 0,
+      realizedPnlUsd: 50,
+      fills: [{ side: "buy" }, { side: "sell" }],
+    });
+    const open = await request(wallets[3], route);
+    expect(open.status).toBe(200);
+    expect(await open.json()).toMatchObject({
+      closedAt: null,
+      quantity: 10,
+      realizedPnlUsd: 0,
+      remainingCostBasisUsd: 200,
+      fills: [{ side: "buy" }],
+    });
+  });
 });

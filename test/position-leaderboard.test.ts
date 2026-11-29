@@ -159,6 +159,7 @@ describe("PositionLeaderboardService", () => {
   const MINT = "Mint111111111111111111111111111111111111111";
   const trade = (userId: string, side: Trade["side"], usd: number, at: number, cap?: number): Trade => ({
     id: crypto.randomUUID(),
+    fillSequence: 0n,
     userId,
     mint: MINT,
     walletAddress: `${userId}-wallet`,

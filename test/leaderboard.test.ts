@@ -46,6 +46,7 @@ function setup() {
   ) => {
     trades.push({
       id: crypto.randomUUID(),
+      fillSequence: BigInt(trades.length + 1),
       userId,
       mint: SOL,
       walletAddress: null,

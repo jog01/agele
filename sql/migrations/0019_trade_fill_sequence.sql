@@ -1,0 +1,1 @@
+ALTER TABLE "trades" ADD COLUMN "fill_sequence" bigserial NOT NULL;

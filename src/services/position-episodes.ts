@@ -25,8 +25,7 @@ function orderedFills(trades: Trade[]) {
       (a.transactionIndex ?? Number.MAX_SAFE_INTEGER) - (b.transactionIndex ?? Number.MAX_SAFE_INTEGER) ||
       (a.eventIndex ?? Number.MAX_SAFE_INTEGER) - (b.eventIndex ?? Number.MAX_SAFE_INTEGER) ||
       a.executedAt.getTime() - b.executedAt.getTime() ||
-      Number(a.side === "sell") - Number(b.side === "sell") ||
-      a.createdAt.getTime() - b.createdAt.getTime() ||
+      (a.fillSequence < b.fillSequence ? -1 : a.fillSequence > b.fillSequence ? 1 : 0) ||
       a.id.localeCompare(b.id),
   );
 }
