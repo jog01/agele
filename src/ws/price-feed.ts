@@ -57,10 +57,45 @@ export function createPricePoller(
 export function startPriceFeed(
   hub: EventPublisher & TopicSource,
   market: Pick<MarketDataProvider, "getToken">,
+  recordedTrades?: RecordedTrades,
 ) {
   const tick = createPricePoller(hub, market);
+  const tickTrades = recordedTrades && createRecordedTradePoller(hub, recordedTrades);
   const timer = setInterval(() => {
     void tick();
+    void tickTrades?.();
   }, 5000);
   return () => clearInterval(timer);
+}
+
+type RecordedTrades = Pick<MarketDataProvider, "getRecentTrades"> & { mints: readonly string[] };
+
+export function createRecordedTradePoller(
+  hub: EventPublisher & TopicSource,
+  recorded: RecordedTrades,
+  now: () => number = Date.now,
+) {
+  const topics = new Map(recorded.mints.map((mint) => [`token:${mint}:trades`, mint]));
+  let last = Math.floor(now() / 1000);
+  let running = false;
+  return async () => {
+    if (running) return;
+    running = true;
+    const time = Math.floor(now() / 1000);
+    try {
+      for (const topic of new Set(await hub.activeTopics())) {
+        const mint = topics.get(topic);
+        if (!mint) continue;
+        const trades = await recorded.getRecentTrades(mint, 10);
+        for (const trade of trades.toReversed()) {
+          if (trade.time > last && trade.time <= time) await hub.publish(topic, trade);
+        }
+      }
+    } catch {
+      logger.warn("Recorded trade poll failed; skipping tick");
+    } finally {
+      last = time;
+      running = false;
+    }
+  };
 }

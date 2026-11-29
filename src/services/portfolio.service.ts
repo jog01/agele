@@ -3,6 +3,7 @@ import { badRequest } from "../lib/errors";
 import type { PgPortfolioRepository, TradeCursor } from "../repositories/portfolio.repository";
 import { SOL_MINT } from "./helius-parser";
 import type { MarketDataProvider } from "./market-data";
+import { demoPrice } from "./market-data/demo-replay";
 import type { PositionQuote } from "./market-data/position-quotes";
 import type { WalletBalanceProvider } from "./wallet-balance.provider";
 
@@ -104,10 +105,11 @@ export class PortfolioService {
     };
   }
 
-  async getPublicPositionsHistory(userId: string, range: HistoryRange | "24h") {
+  async getPublicPositionsHistory(userId: string, range: HistoryRange | "24h", includeCurrent = false) {
     const hourly = range === "24h";
     const step = hourly ? 3_600_000 : 86_400_000;
-    const end = Math.floor(this.now() / step) * step;
+    const now = this.now();
+    const end = Math.floor(now / step) * step;
     const days = { "24h": 1, "7d": 7, "30d": 30, all: 0 }[range];
     const start = end - days * 86_400_000;
     const points = hourly
@@ -124,17 +126,52 @@ export class PortfolioService {
           time: Date.parse(`${row.day}T00:00:00Z`) / 1000,
           valueUsd: Number(row.valueUsd),
         }));
+    let baselineTime = start / 1000;
+    let closingTime = end / 1000;
+    if (includeCurrent) {
+      const { positions } = await this.getPositionSummary(userId);
+      const current = {
+        time: Math.floor(now / 1000),
+        valueUsd: positions.reduce((value, position) => value + position.valueUsd, 0),
+      };
+      closingTime = current.time;
+      while (points.length && points.at(-1)!.time >= current.time) points.pop();
+      if (days) {
+        baselineTime = current.time - days * 86_400;
+        const baseline = await this.demoPositionsValueAt(userId, baselineTime, hourly);
+        while (points[0] && points[0].time <= baselineTime) points.shift();
+        if (baseline !== null) points.unshift({ time: baselineTime, valueUsd: baseline });
+      }
+      points.push(current);
+    }
     if (!days) return { points };
     const first = points[0];
-    const last = points.at(-1);
+    const current = points.at(-1);
     const changeUsd =
-      first?.time === start / 1000 && last?.time === end / 1000 ? last.valueUsd - first.valueUsd : null;
+      first?.time === baselineTime && current?.time === closingTime
+        ? current.valueUsd - first.valueUsd
+        : null;
     return {
       points,
       changeUsd,
       changePct:
         changeUsd !== null && first && first.valueUsd > 0 ? (changeUsd / first.valueUsd) * 100 : null,
     };
+  }
+
+  private async demoPositionsValueAt(userId: string, time: number, hourly: boolean) {
+    const at = new Date(time * 1000);
+    const holdings = await this.repository.positionsAt(userId, at);
+    const open = holdings.filter(({ quantity }) => Number(quantity) > 0);
+    const priced = open.map(({ mint, quantity }) => ({
+      quantity: Number(quantity),
+      price: demoPrice(mint, time),
+    }));
+    if (holdings.length && priced.every(({ price }) => price !== null)) {
+      return priced.reduce((value, { quantity, price }) => value + quantity * price!, 0);
+    }
+    const snapshot = await this.repository.positionSnapshotAtOrBefore(userId, at, hourly);
+    return snapshot == null ? null : Number(snapshot);
   }
 
   async getTrades(userId: string, limit: number, cursor?: string) {

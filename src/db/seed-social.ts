@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { getBase58Decoder } from "@solana/kit";
-import { and, asc, eq, gte, inArray, isNull, like, sql } from "drizzle-orm";
-import { decimal, divide, formatDecimal } from "../lib/decimal";
+import { and, asc, eq, gte, isNull, like, sql } from "drizzle-orm";
+import { decimal, divide, formatDecimal, multiply } from "../lib/decimal";
 import {
   comments,
   follows,
+  notifications,
   portfolioSnapshots,
   positions,
   publicPortfolioHourly,
@@ -15,8 +16,9 @@ import {
   users,
 } from "../models";
 import { insertNotifications } from "../repositories/notification.repository";
-import { PgTradeRepository } from "../repositories/trade.repository";
-import { USDC_MINT } from "../services/helius-parser";
+import { type IndexedTrade, PgTradeRepository } from "../repositories/trade.repository";
+import { SOL_MINT } from "../services/helius-parser";
+import { demoMarketCap, demoPrice, demoTradeSize } from "../services/market-data/demo-replay";
 import { MockMarketDataProvider } from "../services/market-data/mock.provider";
 import { positionEpisodes } from "../services/position-episodes";
 import type { Db } from "./client";
@@ -118,15 +120,15 @@ const replies = [
 const day = 86_400;
 /**
  * One closed position per trader on a second token, spread across the positions leaderboard's
- * invested buckets and hold times: [invested USD, opened age, closed age, exit % of entry].
+ * invested buckets and hold times: [invested USD, opened age, closed age].
  */
 const SIZED_POSITIONS = [
-  [45, 9000, 7200, 112],
-  [450, 5 * 3600, 2 * 3600, 94],
-  [25_000, 3 * day, day, 98],
-  [180_000, 20 * day, 6 * day, 99],
-  [70, 70 * day, 25 * day, 88],
-  [640, 120 * day, 10 * day, 131],
+  [45, 9000, 7200],
+  [450, 5 * 3600, 2 * 3600],
+  [25_000, 3 * day, day],
+  [180_000, 20 * day, 6 * day],
+  [70, 70 * day, 25 * day],
+  [640, 120 * day, 10 * day],
 ] as const;
 const sizedTheses = [
   "scalp into the open: in for the first impulse, out before the half-hour.",
@@ -146,50 +148,181 @@ const seedId = (group: number, index: number) =>
 const demoWallet = (handle: string) =>
   getBase58Decoder().decode(createHash("sha256").update(`agele demo wallet:${handle}`).digest());
 
-async function upgradeDemoFill(
-  db: Db,
-  fill: { userId: string; signature: string; mint: string; timestamp: number },
-  legacyTimestamp: number,
-  milestoneProceeds?: bigint,
+function fillQuote(mint: string, time: number, amount: bigint) {
+  const priceUsd = demoPrice(mint, time)!;
+  const marketCapUsd = demoMarketCap(mint, time)!;
+  const solPriceUsd = decimal(demoPrice(SOL_MINT, time)!.toFixed(18));
+  const usd = multiply(amount, decimal(priceUsd.toFixed(18)));
+  return { usd, marketCapUsd, solPriceUsd, quoteAmount: divide(usd, solPriceUsd), quoteMint: SOL_MINT };
+}
+
+function recordFill(
+  repository: PgTradeRepository,
+  fill: Omit<IndexedTrade, keyof ReturnType<typeof fillQuote>>,
 ) {
+  return repository.record({ ...fill, ...fillQuote(fill.mint, fill.timestamp, fill.amount) });
+}
+
+function milestoneWindow(mint: string, anchor: number) {
+  let trough = anchor - 26 * day;
+  let openedAt = trough;
+  let closedAt = trough + 3600;
+  let gain = 0;
+  for (let time = closedAt; time < anchor - 6 * day; time += 3600) {
+    const price = demoPrice(mint, time)!;
+    const troughPrice = demoPrice(mint, trough)!;
+    const difference = price - troughPrice;
+    if (difference > gain) {
+      openedAt = trough;
+      closedAt = time;
+      gain = difference;
+    }
+    if (difference < 0) trough = time;
+  }
+  return { openedAt, closedAt, gain };
+}
+
+async function refreshDemoPortfolio(db: Db, userId: string, now: number) {
   await db.transaction(async (tx) => {
     const [profile] = await tx
       .select({ id: users.id })
       .from(users)
-      .where(and(eq(users.id, fill.userId), eq(users.demo, true)))
-      .for("update");
+      .where(and(eq(users.id, userId), eq(users.demo, true)))
+      .for("no key update");
     if (!profile) return;
-    const [legacy] = await tx
+    const [fills, existingDays, existingHours] = await Promise.all([
+      tx
+        .select({ mint: trades.mint, amount: trades.tokenAmount, side: trades.side, time: trades.executedAt })
+        .from(trades)
+        .where(and(eq(trades.userId, userId), like(trades.signature, "demo:%")))
+        .orderBy(asc(trades.executedAt)),
+      tx
+        .select({ day: portfolioSnapshots.day })
+        .from(portfolioSnapshots)
+        .where(eq(portfolioSnapshots.userId, userId)),
+      tx
+        .select({ hour: publicPortfolioHourly.hour })
+        .from(publicPortfolioHourly)
+        .where(eq(publicPortfolioHourly.userId, userId)),
+    ]);
+    const midnight = Math.floor(now / 1000 / day) * day;
+    const hour = Math.floor(now / 3_600_000) * 3600;
+    const days = new Set(existingDays.map((row) => Date.parse(row.day) / 1000));
+    const hours = new Set(existingHours.map((row) => row.hour.getTime() / 1000));
+    for (let i = 0; i <= 30; i++) days.add(midnight - i * day);
+    for (let i = 0; i <= 24; i++) hours.add(hour - i * 3600);
+    const balances = new Map<string, bigint>();
+    const daily: (typeof portfolioSnapshots.$inferInsert)[] = [];
+    const hourly: (typeof publicPortfolioHourly.$inferInsert)[] = [];
+    let next = 0;
+    for (const time of [...new Set([...days, ...hours])].sort((a, b) => a - b)) {
+      while (fills[next] && fills[next]!.time.getTime() <= time * 1000) {
+        const { mint, side, amount } = fills[next++]!;
+        balances.set(mint, (balances.get(mint) ?? 0n) + decimal(amount) * (side === "buy" ? 1n : -1n));
+      }
+      let value = 0;
+      for (const [mint, balance] of balances) {
+        const price = demoPrice(mint, time);
+        if (balance > 0n && price !== null) value += Number(formatDecimal(balance)) * price;
+      }
+      const valueUsd = value.toFixed(2);
+      const at = new Date(time * 1000);
+      if (days.has(time))
+        daily.push({ userId, day: at.toISOString().slice(0, 10), valueUsd, positionsValueUsd: valueUsd });
+      if (hours.has(time)) hourly.push({ userId, hour: at, valueUsd });
+    }
+    await tx
+      .insert(portfolioSnapshots)
+      .values(daily)
+      .onConflictDoUpdate({
+        target: [portfolioSnapshots.userId, portfolioSnapshots.day],
+        set: { valueUsd: sql`excluded.value_usd`, positionsValueUsd: sql`excluded.positions_value_usd` },
+        setWhere: sql`(${portfolioSnapshots.valueUsd}, ${portfolioSnapshots.positionsValueUsd}) is distinct from (excluded.value_usd, excluded.positions_value_usd)`,
+      });
+    await tx
+      .insert(publicPortfolioHourly)
+      .values(hourly)
+      .onConflictDoUpdate({
+        target: [publicPortfolioHourly.userId, publicPortfolioHourly.hour],
+        set: { valueUsd: sql`excluded.value_usd` },
+        setWhere: sql`${publicPortfolioHourly.valueUsd} is distinct from excluded.value_usd`,
+      });
+  });
+}
+
+async function repriceDemoFills(db: Db, userId: string) {
+  await db.transaction(async (tx) => {
+    const [profile] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.id, userId), eq(users.demo, true)))
+      .for("no key update");
+    if (!profile) return;
+    const fills = await tx
       .select()
       .from(trades)
-      .where(
-        and(
-          eq(trades.userId, fill.userId),
-          eq(trades.signature, fill.signature),
-          eq(trades.mint, fill.mint),
-          eq(trades.executedAt, new Date(legacyTimestamp * 1000)),
-        ),
-      );
-    if (!legacy) return;
-    const executedAt = new Date(fill.timestamp * 1000);
-    if (milestoneProceeds === undefined || legacy.realizedPnlUsd === null) {
-      await tx.update(trades).set({ executedAt }).where(eq(trades.id, legacy.id));
-      return;
+      .where(and(eq(trades.userId, userId), like(trades.signature, "demo:%")))
+      .orderBy(asc(trades.createdAt), asc(trades.executedAt), asc(trades.id));
+    const balances = new Map<string, { quantity: bigint; costBasisUsd: bigint; realizedPnlUsd: bigint }>();
+    for (const fill of fills) {
+      const time = fill.executedAt.getTime() / 1000;
+      if (demoPrice(fill.mint, time) === null) continue;
+      const amount = decimal(fill.tokenAmount);
+      const { usd, marketCapUsd, solPriceUsd } = fillQuote(fill.mint, time, amount);
+      const balance = balances.get(fill.mint) ?? { quantity: 0n, costBasisUsd: 0n, realizedPnlUsd: 0n };
+      let realized = 0n;
+      if (fill.side === "buy") {
+        balance.quantity += amount;
+        balance.costBasisUsd += usd;
+      } else {
+        const sold = balance.quantity < amount ? balance.quantity : amount;
+        const basis = balance.quantity ? (balance.costBasisUsd * sold) / balance.quantity : 0n;
+        realized = (usd * sold) / amount - basis;
+        balance.quantity -= sold;
+        balance.costBasisUsd -= basis;
+        balance.realizedPnlUsd += realized;
+      }
+      balances.set(fill.mint, balance);
+      const priceUsd = divide(usd, amount);
+      const cap = marketCapUsd.toFixed(2);
+      if (
+        decimal(fill.quoteAmountUsd) === usd &&
+        fill.solPriceUsd !== null &&
+        decimal(fill.solPriceUsd) === solPriceUsd &&
+        decimal(fill.priceUsd) === priceUsd &&
+        fill.marketCapUsd !== null &&
+        decimal(fill.marketCapUsd) === decimal(cap) &&
+        fill.realizedPnlUsd !== null &&
+        decimal(fill.realizedPnlUsd) === realized
+      )
+        continue;
+      await tx
+        .update(trades)
+        .set({
+          quoteAmountUsd: formatDecimal(usd),
+          solPriceUsd: formatDecimal(solPriceUsd),
+          priceUsd: formatDecimal(priceUsd),
+          marketCapUsd: cap,
+          realizedPnlUsd: formatDecimal(realized),
+        })
+        .where(eq(trades.id, fill.id));
     }
-    const delta = milestoneProceeds - decimal(legacy.quoteAmountUsd);
-    await tx
-      .update(trades)
-      .set({
-        executedAt,
-        quoteAmountUsd: formatDecimal(milestoneProceeds),
-        priceUsd: formatDecimal(divide(milestoneProceeds, decimal(legacy.tokenAmount))),
-        realizedPnlUsd: formatDecimal(decimal(legacy.realizedPnlUsd) + delta),
-      })
-      .where(eq(trades.id, legacy.id));
-    await tx
-      .update(positions)
-      .set({ realizedPnlUsd: sql`${positions.realizedPnlUsd} + ${formatDecimal(delta)}::numeric` })
-      .where(and(eq(positions.userId, fill.userId), eq(positions.mint, fill.mint)));
+    for (const [mint, balance] of balances) {
+      await tx
+        .update(positions)
+        .set({
+          quantity: formatDecimal(balance.quantity),
+          costBasisUsd: formatDecimal(balance.costBasisUsd),
+          realizedPnlUsd: formatDecimal(balance.realizedPnlUsd),
+        })
+        .where(
+          and(
+            eq(positions.userId, userId),
+            eq(positions.mint, mint),
+            sql`(${positions.quantity}, ${positions.costBasisUsd}, ${positions.realizedPnlUsd}) is distinct from (${formatDecimal(balance.quantity)}::numeric, ${formatDecimal(balance.costBasisUsd)}::numeric, ${formatDecimal(balance.realizedPnlUsd)}::numeric)`,
+          ),
+        );
+    }
   });
 }
 
@@ -222,19 +355,24 @@ export async function seedSocialDemo(db: Db, now = Date.now()) {
   const metadata = await Promise.all(mints.map((mint) => market.getToken(mint)));
   const repository = new PgTradeRepository(db);
   for (const [index, profile] of profiles.entries()) {
-    const { mint, symbol, name, imageUrl, decimals, priceUsd, marketCapUsd } =
-      metadata[index % mints.length]!;
-    const quantity = 2 * Math.max(2, Math.round((500 + index * 145) / priceUsd));
+    const { mint, symbol, name, imageUrl, decimals } = metadata[index % mints.length]!;
+    // The two WIF traders share an historical entry so the feed has a cluster as well as a real gain.
+    const milestone = index === 3 || index === 11 ? milestoneWindow(mint, anchor - 3 * 60) : undefined;
+    const openedAt = milestone?.openedAt ?? anchor - 21 * day - (index % mints.length) * 60;
+    const price = demoPrice(mint, openedAt)!;
+    const usualSize = demoTradeSize(mint, 0.25 + index / 60, true);
+    const milestoneSize = index === 11 && milestone?.gain ? (1_500 * price) / milestone.gain : 0;
+    const notional = Math.min(Math.max(2 * usualSize, milestoneSize), demoTradeSize(mint, 1, true));
+    const quantity = 2 * Math.max(2, Math.round(notional / price / 2));
     const legs = [
-      [21 * day, "buy", quantity, 86],
-      [16 * day, "sell", quantity, index === 11 ? 155 : 93 + (index % 5)],
-      [4 * day, "buy", quantity, 95 + index],
-      [2 * day, "sell", quantity / 2, 96 + (index % 5)],
-      [3600, "buy", quantity, 91 + index],
-      [600, "sell", quantity / 2, 103 - index],
+      [21 * day, "buy", quantity],
+      [16 * day, "sell", quantity],
+      [4 * day, "buy", quantity],
+      [2 * day, "sell", quantity / 2],
+      [3600, "buy", quantity],
+      [600, "sell", quantity / 2],
     ] as const;
-    for (const [leg, [age, side, amount, percent]] of legs.entries()) {
-      const usd = decimal(((priceUsd * amount * percent) / 100).toFixed(2));
+    for (const [leg, [age, side, amount]] of legs.entries()) {
       const fill = {
         userId: profile.id,
         wallet: profile.walletAddress,
@@ -244,38 +382,21 @@ export async function seedSocialDemo(db: Db, now = Date.now()) {
         imageUrl,
         decimals,
         amount: decimal(String(amount)),
-        usd,
-        marketCapUsd: (marketCapUsd * Number(formatDecimal(usd))) / (priceUsd * amount),
-        quoteAmount: usd,
-        quoteMint: USDC_MINT,
         side,
         signature: `demo:${profile.handle}:${leg}`,
-        timestamp: anchor - age - (index % mints.length) * 60,
+        timestamp:
+          (leg === 0 ? milestone?.openedAt : leg === 1 ? milestone?.closedAt : undefined) ??
+          anchor - age - (index % mints.length) * 60,
       };
-      const stored = await repository.record(fill);
-      const legacyTimestamp = anchor - age - index * 60;
-      if (!stored && legacyTimestamp !== fill.timestamp) {
-        await upgradeDemoFill(db, fill, legacyTimestamp, index === 11 && leg === 1 ? usd : undefined);
-      }
-      if (!stored) {
-        await db
-          .update(trades)
-          .set({ marketCapUsd: sql`${trades.priceUsd} * ${marketCapUsd / priceUsd}::numeric` })
-          .where(
-            and(
-              eq(trades.userId, profile.id),
-              eq(trades.signature, fill.signature),
-              isNull(trades.marketCapUsd),
-            ),
-          );
-      }
+      await recordFill(repository, fill);
     }
     const extra = index < 8 ? metadata[index - 4] : undefined;
     if (extra) {
       // A second holding without a thesis, so holder filters have rows to drop.
-      const amount = 2 * Math.max(2, Math.round((300 + index * 90) / extra.priceUsd));
-      const usd = decimal(((extra.priceUsd * amount * 97) / 100).toFixed(2));
-      await repository.record({
+      const timestamp = anchor - 4 * day - index * 3600;
+      const amount =
+        2 * Math.max(2, Math.round(demoTradeSize(extra.mint, 0.3, true) / demoPrice(extra.mint, timestamp)!));
+      await recordFill(repository, {
         userId: profile.id,
         wallet: profile.walletAddress,
         mint: extra.mint,
@@ -284,26 +405,23 @@ export async function seedSocialDemo(db: Db, now = Date.now()) {
         imageUrl: extra.imageUrl,
         decimals: extra.decimals,
         amount: decimal(String(amount)),
-        usd,
-        marketCapUsd: (extra.marketCapUsd * 97) / 100,
-        quoteAmount: usd,
-        quoteMint: USDC_MINT,
         side: "buy",
         signature: `demo:${profile.handle}:holding`,
-        timestamp: anchor - 4 * day - index * 3600,
+        timestamp,
       });
     }
     const sized = metadata[(index + 3) % mints.length]!;
-    const [investedUsd, openedAge, closedAge, exitPercent] = SIZED_POSITIONS[index % SIZED_POSITIONS.length]!;
-    const sizedAmount = (investedUsd * (index < SIZED_POSITIONS.length ? 1 : 1.7)) / sized.priceUsd;
-    for (const [leg, [age, side, percent]] of (
+    const [investedUsd, openedAge, closedAge] = SIZED_POSITIONS[index % SIZED_POSITIONS.length]!;
+    const sizedAmount =
+      Math.min(investedUsd, demoTradeSize(sized.mint, 1, true)) /
+      demoPrice(sized.mint, anchor - openedAge - index * 60)!;
+    for (const [leg, [age, side]] of (
       [
-        [openedAge, "buy", 100],
-        [closedAge, "sell", exitPercent],
+        [openedAge, "buy"],
+        [closedAge, "sell"],
       ] as const
     ).entries()) {
-      const usd = decimal(((sized.priceUsd * sizedAmount * percent) / 100).toFixed(2));
-      await repository.record({
+      await recordFill(repository, {
         userId: profile.id,
         wallet: profile.walletAddress,
         mint: sized.mint,
@@ -312,76 +430,16 @@ export async function seedSocialDemo(db: Db, now = Date.now()) {
         imageUrl: sized.imageUrl,
         decimals: sized.decimals,
         amount: decimal(sizedAmount.toFixed(sized.decimals)),
-        usd,
-        marketCapUsd: (sized.marketCapUsd * percent) / 100,
-        quoteAmount: usd,
-        quoteMint: USDC_MINT,
         side,
         signature: `demo:${profile.handle}:sized:${leg}`,
         timestamp: anchor - age - index * 60,
       });
     }
+    await repriceDemoFills(db, profile.id);
     const joinedAt = new Date((anchor - 35 * day) * 1000);
     if (first!.createdAt > joinedAt)
       await db.update(users).set({ createdAt: joinedAt }).where(eq(users.id, profile.id));
-    const fills = await db
-      .select()
-      .from(trades)
-      .where(
-        and(
-          eq(trades.userId, profile.id),
-          inArray(trades.mint, extra ? [mint, sized.mint, extra.mint] : [mint, sized.mint]),
-        ),
-      )
-      .orderBy(asc(trades.executedAt));
-    const valueAt = async (time: number) => {
-      const held = new Map<string, number>();
-      for (const fill of fills) {
-        if (fill.executedAt.getTime() > time * 1000) break;
-        held.set(
-          fill.mint,
-          (held.get(fill.mint) ?? 0) + Number(fill.tokenAmount) * (fill.side === "buy" ? 1 : -1),
-        );
-      }
-      const historical = new MockMarketDataProvider(() => time * 1000);
-      let value = 0;
-      for (const [heldMint, amount] of held)
-        if (amount > 0) value += amount * (await historical.getToken(heldMint))!.priceUsd;
-      return value.toFixed(2);
-    };
-    const nowSeconds = Math.floor(now / 1000);
-    const midnight = Math.floor(nowSeconds / day) * day;
-    const snapshots = [];
-    for (let i = 30; i >= 0; i--) {
-      const time = midnight - i * day;
-      const valueUsd = await valueAt(time);
-      snapshots.push({
-        userId: profile.id,
-        day: new Date(time * 1000).toISOString().slice(0, 10),
-        valueUsd,
-        positionsValueUsd: valueUsd,
-      });
-    }
-    const hour = Math.floor(nowSeconds / 3600) * 3600;
-    await db
-      .insert(publicPortfolioHourly)
-      .values(
-        await Promise.all(
-          Array.from({ length: 25 }, async (_, index) => {
-            const time = hour - index * 3600;
-            return { userId: profile.id, hour: new Date(time * 1000), valueUsd: await valueAt(time) };
-          }),
-        ),
-      )
-      .onConflictDoNothing();
-    await db
-      .insert(portfolioSnapshots)
-      .values(snapshots)
-      .onConflictDoUpdate({
-        target: [portfolioSnapshots.userId, portfolioSnapshots.day],
-        set: { positionsValueUsd: sql`excluded.positions_value_usd` },
-        setWhere: isNull(portfolioSnapshots.positionsValueUsd),
-      });
+    await refreshDemoPortfolio(db, profile.id, now);
     const thesisId = seedId(1, index);
     const versionId = seedId(4, index);
     const [entry] = await db
@@ -573,6 +631,21 @@ export async function seedSocialDemo(db: Db, now = Date.now()) {
         ]
       : []),
   ]);
+  if (activity) {
+    await db
+      .update(notifications)
+      .set({
+        details: sql`jsonb_set(${notifications.details}, '{target,sizeUsd}', to_jsonb(${activity.quoteAmountUsd}::numeric))`,
+      })
+      .where(
+        and(
+          eq(notifications.demo, true),
+          eq(notifications.recipientId, recipient.id),
+          eq(notifications.eventKey, "demo:trader-activity"),
+          sql`${notifications.details}#>'{target,sizeUsd}' is distinct from to_jsonb(${activity.quoteAmountUsd}::numeric)`,
+        ),
+      );
+  }
 }
 
 const ROLL_SLOT = 6 * 3600;
@@ -615,21 +688,19 @@ export async function seedDemoActivity(db: Db, now = Date.now()) {
       const closedAt = slot * ROLL_SLOT + Math.floor(roll(0) * ROLL_SLOT);
       if (closedAt > nowSeconds) continue;
       const openedAt = closedAt - Math.floor(300 + roll(1) * (12 * 3600 - 300));
-      const investedUsd = 10 ** (1 + roll(2) * 4.6);
-      const exitPercent = 60 + roll(3) * 110;
       const mint = mints[(index + 6) % mints.length]!;
+      const investedUsd = demoTradeSize(mint, roll(2), true);
       const token = (await new MockMarketDataProvider(() => openedAt * 1000).getToken(mint))!;
       const amount = decimal((investedUsd / token.priceUsd).toFixed(token.decimals));
       const userId = seedId(0, index);
       const wallet = demoWallet(handle);
-      for (const [leg, [timestamp, side, percent]] of (
+      for (const [leg, [timestamp, side]] of (
         [
-          [openedAt, "buy", 100],
-          [closedAt, "sell", exitPercent],
+          [openedAt, "buy"],
+          [closedAt, "sell"],
         ] as const
       ).entries()) {
-        const usd = decimal(((investedUsd * percent) / 100).toFixed(2));
-        const stored = await repository.record({
+        const stored = await recordFill(repository, {
           userId,
           wallet,
           mint,
@@ -638,10 +709,6 @@ export async function seedDemoActivity(db: Db, now = Date.now()) {
           imageUrl: token.imageUrl,
           decimals: token.decimals,
           amount,
-          usd,
-          marketCapUsd: (token.marketCapUsd * percent) / 100,
-          quoteAmount: usd,
-          quoteMint: USDC_MINT,
           side,
           signature: signature(leg),
           timestamp,
@@ -675,6 +742,9 @@ export async function seedDemoActivity(db: Db, now = Date.now()) {
           .onConflictDoNothing();
       }
     }
+  }
+  if (added) {
+    for (const index of traders.keys()) await refreshDemoPortfolio(db, seedId(0, index), now);
   }
   return added;
 }

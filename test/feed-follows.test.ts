@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { getBase58Decoder } from "@solana/kit";
-import { and, eq, inArray, like, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { createApp } from "../src/app";
 import { env } from "../src/config/env";
 import { createContainer } from "../src/container";
@@ -564,7 +564,6 @@ describe("feed", () => {
     await db
       .update(trades)
       .set({
-        executedAt: sql`${trades.executedAt} - interval '8 minutes'`,
         quoteAmountUsd: sql`${trades.quoteAmountUsd} - 2000`,
         realizedPnlUsd: sql`${trades.realizedPnlUsd} - 2000`,
       })
@@ -573,18 +572,8 @@ describe("feed", () => {
       .update(positions)
       .set({ realizedPnlUsd: sql`${positions.realizedPnlUsd} - 2000` })
       .where(position);
-    await db
-      .update(trades)
-      .set({ executedAt: sql`${trades.executedAt} - interval '8 minutes'` })
-      .where(
-        and(
-          eq(trades.userId, trader!.id),
-          like(trades.signature, "demo:candlejournal:%"),
-          sql`${trades.id} <> ${expected!.id}`,
-        ),
-      );
     const { app } = setup();
-    expect((await page(app, route)).items).toEqual([]);
+    expect((await page(app, route)).items.every((item) => item.eventType !== "milestone")).toBe(true);
     await seedSocialDemo(db);
     await seedSocialDemo(db);
     const [restored] = await db.select().from(trades).where(sale);

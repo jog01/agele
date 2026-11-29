@@ -9,6 +9,8 @@ import { resolveMetadata } from "../src/services/chain-ingest/metadata";
 import { Curve, DemoChainSimulator, DemoSolUsdPrice } from "../src/services/chain-ingest/simulator";
 import { ChainEventSchema } from "../src/services/chain-ingest/validation";
 import { YellowstoneSource } from "../src/services/chain-ingest/yellowstone";
+import { demoCandles, demoPrice } from "../src/services/market-data/demo-replay";
+import { MockMarketDataProvider } from "../src/services/market-data/mock.provider";
 
 const wallet = "11111111111111111111111111111111";
 const now = () => 1_800_000_005_000;
@@ -29,6 +31,24 @@ async function generate(seed: number) {
 }
 
 describe("demo chain simulator", () => {
+  it("keeps replay trade IDs and values stable when the requested window moves", async () => {
+    let clock = 1_800_000_000_000;
+    const market = new MockMarketDataProvider(() => clock);
+    const mint = MockMarketDataProvider.mints[0]!;
+    const before = await market.getRecentTrades(mint, 4);
+    clock += 1_000;
+    expect(await market.getRecentTrades(mint, 4)).toEqual(before);
+    clock += 6_000;
+    expect((await market.getRecentTrades(mint, 4)).slice(1)).toEqual(before.slice(0, 3));
+  });
+
+  it("closes reverse replay buckets at their last visible minute quote", () => {
+    const mint = MockMarketDataProvider.mints[1]!;
+    const end = Date.parse("2026-11-29T00:04:59Z") / 1000;
+    const [bucket] = demoCandles(mint, "5m", 1, end);
+    expect(bucket!.close).toBe(demoPrice(mint, end)!);
+  });
+
   it("selects the simulator, demo price and local chain facts together", async () => {
     const settings = loadEnv({ YELLOWSTONE_GRPC_URL: "https://yellowstone.example.com" });
     expect(settings.CHAIN_SOURCE).toBe("demo");
@@ -178,7 +198,7 @@ describe("demo chain simulator", () => {
     expect(curve.buy(1_000_000_000n)?.tokens).toBeGreaterThan(0n);
   });
 
-  it("does not emit after an already-aborted signal and supplies a repeatable SOL/USD walk", async () => {
+  it("does not emit after an already-aborted signal and replays repeatable SOL/USD history", async () => {
     let called = false;
     await new DemoChainSimulator().run(
       {
@@ -189,12 +209,20 @@ describe("demo chain simulator", () => {
       AbortSignal.abort(),
     );
     expect(called).toBe(false);
-    const walk = new DemoSolUsdPrice();
-    const quote = walk.getSolUsd(now() / 1000);
-    expect(quote).toBeGreaterThan(170);
-    expect(quote).toBeLessThan(190);
+    const replay = new DemoSolUsdPrice();
+    const quote = replay.getSolUsd(now() / 1000);
+    expect(quote).toBeGreaterThan(0);
     expect(quote).toBe(new DemoSolUsdPrice().getSolUsd(now() / 1000));
-    expect(quote).not.toBe(walk.getSolUsd(now() / 1000 + 120));
+    expect(quote).not.toBe(replay.getSolUsd(now() / 1000 + 120));
+  });
+
+  it("joins the forward and reverse SOL history without a discontinuous open", () => {
+    const replay = new DemoSolUsdPrice();
+    const turn = Date.UTC(2026, 10, 29) / 1000;
+    const [before, after] = replay.getCandles("1m", 2, turn);
+    expect(before!.close).toBe(after!.open);
+    expect(before!.volume).toBe(after!.volume);
+    expect(replay.getSolUsd(turn)).toBe(replay.getSolUsd(turn + 62 * 86_400));
   });
 
   it("bounds SOL candle history and refreshes the forming candle when the minute changes", () => {

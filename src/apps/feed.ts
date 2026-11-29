@@ -10,6 +10,7 @@ import { createChainIngest } from "../services/chain-ingest";
 import type { ChainEventSink } from "../services/chain-ingest/events";
 import { IngestService } from "../services/chain-ingest/service";
 import { createMarketDataProvider } from "../services/market-data";
+import { MockMarketDataProvider } from "../services/market-data/mock.provider";
 import { startPriceFeed } from "../ws/price-feed";
 
 await guardLiveStartup();
@@ -66,6 +67,12 @@ function startOwner() {
       },
     },
     { getToken: (mint) => market.getExternalToken(mint) },
+    env.CHAIN_SOURCE === "demo"
+      ? {
+          mints: MockMarketDataProvider.mints,
+          getRecentTrades: (mint, limit) => market.getRecentTrades(mint, limit),
+        }
+      : undefined,
   );
   owner = { controller, running, stopPrices };
 }

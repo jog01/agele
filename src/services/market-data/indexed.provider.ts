@@ -21,6 +21,7 @@ interface Options {
   source: EventRef["source"];
   solUsd: SolUsdPrice;
   upstream: MarketDataProvider;
+  recorded?: MarketDataProvider;
   upstreamTrending?: boolean;
   now?: () => number;
 }
@@ -82,6 +83,8 @@ export class IndexedMarketDataProvider implements MarketDataProvider {
   }
 
   private async getFallbackToken(mint: string, external?: TokenDto | null): Promise<TokenDto | null> {
+    const recorded = await this.options.recorded?.getToken(mint);
+    if (recorded) return { ...recorded, name: mint === SOL_MINT ? SOL_NAME : recorded.name };
     if (mint !== SOL_MINT) return this.options.upstream.getToken(mint);
     if (this.options.source !== "demo") {
       const upstream = external === undefined ? await this.options.upstream.getToken(mint) : external;
@@ -91,6 +94,8 @@ export class IndexedMarketDataProvider implements MarketDataProvider {
   }
 
   async getToken(mint: string) {
+    const recorded = await this.options.recorded?.getToken(mint);
+    if (recorded) return { ...recorded, name: mint === SOL_MINT ? SOL_NAME : recorded.name };
     const row = await this.indexedToken(mint);
     if (!row) return this.getFallbackToken(mint);
     if (!hasIndexedMarketData(row)) {
@@ -130,6 +135,8 @@ export class IndexedMarketDataProvider implements MarketDataProvider {
   }
 
   async getHistoricalPriceUsd(mint: string, minute: number) {
+    const recorded = await this.options.recorded?.getHistoricalPriceUsd(mint, minute);
+    if (recorded != null) return recorded;
     if (mint === SOL_MINT && this.options.source === "demo") return this.options.solUsd.getSolUsd(minute);
     const token = await this.indexedToken(mint);
     if (!hasIndexedMarketData(token)) return this.options.upstream.getHistoricalPriceUsd(mint, minute);
@@ -181,9 +188,10 @@ export class IndexedMarketDataProvider implements MarketDataProvider {
       SOL_SYMBOL.toLowerCase().startsWith(prefix) ||
       SOL_NAME.toLowerCase().startsWith(prefix);
     let tokensUnavailable = false;
+    const recorded = (await this.options.recorded?.searchTokens?.(query)) ?? [];
     const upstream =
       (await this.options.upstream.searchTokens?.(query).catch((err: unknown) => {
-        if (!rows.length && !matchesSol) throw err;
+        if (!rows.length && !matchesSol && !recorded.length) throw err;
         tokensUnavailable = true;
         return [];
       })) ?? [];
@@ -197,14 +205,22 @@ export class IndexedMarketDataProvider implements MarketDataProvider {
       }),
     );
     const tokens = new Map<string, TokenDto>();
-    for (const token of [...indexed, ...upstream]) {
+    for (const token of [...recorded, ...indexed, ...upstream]) {
       if (!tokens.has(token.mint)) tokens.set(token.mint, token);
+    }
+    if (this.options.recorded) {
+      await Promise.all(
+        [...tokens.values()].map(async (match) => {
+          const token = await this.options.recorded?.getToken(match.mint);
+          if (token) tokens.set(match.mint, { ...token, name: match.name });
+        }),
+      );
     }
     const solMatch = tokens.get(SOL_MINT);
     if (matchesSol || solMatch) {
       const row = rows.find(({ mint }) => mint === SOL_MINT) ?? (await this.indexedToken(SOL_MINT));
       let sol = solMatch ?? solToken(0);
-      if (hasIndexedMarketData(row)) {
+      if (!this.options.recorded && hasIndexedMarketData(row)) {
         sol = solMatch
           ? { ...solMatch, priceUsd: row.priceUsd }
           : tokenDto(row, await tokenStats(this.db, row, now));
@@ -256,6 +272,8 @@ export class IndexedMarketDataProvider implements MarketDataProvider {
   }
 
   async getCandles(mint: string, interval: IntervalValue, limit: number) {
+    const recorded = await this.options.recorded?.getCandles(mint, interval, limit);
+    if (recorded?.length) return recorded;
     const token = await this.indexedToken(mint);
     if (!hasIndexedMarketData(token)) {
       if (mint === SOL_MINT && this.options.solUsd.getCandles)
@@ -281,6 +299,9 @@ export class IndexedMarketDataProvider implements MarketDataProvider {
   }
 
   async getRecentTrades(mint: string, limit: number) {
+    const recorded = await this.options.recorded?.getRecentTrades(mint, limit);
+    if (recorded?.length) return recorded;
+    if (this.options.source === "demo" && mint === SOL_MINT && recorded) return recorded;
     const token = await this.indexedToken(mint);
     if (!hasIndexedMarketData(token)) return this.options.upstream.getRecentTrades(mint, limit);
     const rows = await this.db
@@ -302,6 +323,33 @@ export class IndexedMarketDataProvider implements MarketDataProvider {
   }
 
   async getHolders(mint: string, limit: number): Promise<TokenHoldersDto> {
+    const recorded = await this.options.recorded?.getToken(mint);
+    if (this.options.source === "demo" && recorded) {
+      const rows = await this.db.execute<{ wallet: string; quantity: string; total: number }>(sql`
+        select u.wallet_address as wallet, p.quantity, count(*) over ()::int as total
+        from positions p join users u on u.id = p.user_id
+        where p.mint = ${mint} and p.quantity > 0 and u.demo and u.wallet_address is not null
+        order by p.quantity desc, u.wallet_address limit ${Math.max(limit, 10)}
+      `);
+      const supply = recorded.priceUsd > 0 ? recorded.marketCapUsd / recorded.priceUsd : 0;
+      const holders = rows.map(({ wallet, quantity }, index) => {
+        const amount = Number(quantity);
+        return {
+          rank: index + 1,
+          wallet,
+          amount,
+          pctSupply: supply ? (amount / supply) * 100 : 0,
+          valueUsd: amount * recorded.priceUsd,
+        };
+      });
+      return {
+        mint,
+        totalHolders: rows[0]?.total ?? 0,
+        top10Pct: holders.slice(0, 10).reduce((sum, holder) => sum + holder.pctSupply, 0),
+        holders: holders.slice(0, limit),
+        updatedAt: this.seconds(),
+      };
+    }
     const token = await this.indexedToken(mint);
     const knownMint = token !== undefined;
     if (!hasIndexedMarketData(token)) {

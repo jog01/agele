@@ -17,6 +17,7 @@ import { UserTradesSchema } from "../src/schemas/portfolio";
 import { TraderConnectionsSchema, TraderPositionSchema, TraderProfileSchema } from "../src/schemas/trader";
 import { USDC_MINT } from "../src/services/helius-parser";
 import { LeaderboardService } from "../src/services/leaderboard.service";
+import { demoPrice } from "../src/services/market-data/demo-replay";
 import { MockMarketDataProvider } from "../src/services/market-data/mock.provider";
 import { PortfolioService } from "../src/services/portfolio.service";
 import { LEADERBOARD_WINDOWS } from "../src/services/social/leaderboard-store";
@@ -474,6 +475,73 @@ describe("public trader profiles", () => {
     });
   });
 
+  it("values demo holdings at the exact window start without counting an in-window buy", async () => {
+    const hour = 3_600_000;
+    const now = Date.UTC(2026, 0, 11, 14, 30);
+    const userId = ids[3]!;
+    const repo = new PgPortfolioRepository(db);
+    const replay = new MockMarketDataProvider(() => now);
+    const history = new PortfolioService(
+      repo,
+      replay,
+      {
+        getBalances: async () => {
+          throw new Error("must not request balances");
+        },
+      },
+      () => now,
+    );
+    const writer = new PgTradeRepository(db);
+    try {
+      for (const [age, amount] of [
+        [7 * 24, "2"],
+        [23.75, "3"],
+      ] as const) {
+        await writer.record({
+          userId,
+          wallet: wallets[3]!,
+          mint: SOL,
+          signature: `demo:${crypto.randomUUID()}`,
+          timestamp: (now - age * hour) / 1000,
+          decimals: 9,
+          symbol: "SOL",
+          name: "Solana",
+          imageUrl: null,
+          side: "buy",
+          amount: decimal(amount),
+          usd: decimal("100"),
+          quoteMint: USDC_MINT,
+          quoteAmount: decimal("100"),
+        });
+      }
+      await repo.upsertHourlyPositions(userId, new Date(now - 24.5 * hour), "200");
+      await repo.upsertHourlyPositions(userId, new Date(now - 23.5 * hour), "500");
+      await repo.upsertSnapshot(userId, "2026-01-04", "999", "0");
+      await repo.upsertSnapshot(userId, "2026-01-05", "999", "200");
+      for (const [range, hours] of [
+        ["24h", 24],
+        ["7d", 7 * 24],
+      ] as const) {
+        const start = (now - hours * hour) / 1000;
+        const baseline = 2 * demoPrice(SOL, start)!;
+        const latest = 5 * demoPrice(SOL, now / 1000)!;
+        const result = await history.getPublicPositionsHistory(userId, range, true);
+        expect(result.points[0]).toEqual({ time: start, valueUsd: baseline });
+        expect(result.points.at(-1)).toEqual({ time: now / 1000, valueUsd: latest });
+        expect("changeUsd" in result && result.changeUsd).toBe(latest - baseline);
+      }
+    } finally {
+      for (const table of [
+        schema.trades,
+        schema.positions,
+        schema.publicPortfolioHourly,
+        schema.portfolioSnapshots,
+      ]) {
+        await db.delete(table).where(inArray(table.userId, [userId]));
+      }
+    }
+  });
+
   it("keyset-paginates distinct followers, returns following edges and annotates mutuals", async () => {
     const result = await request(wallets[4], "/followers?limit=1");
     const page = TraderConnectionsSchema.parse(await result.json());
@@ -522,6 +590,31 @@ describe("public trader profiles", () => {
     const trades = await request(demoWallet, "/trades");
     expect(trades.headers.get("X-Data-Source")).toBe("demo");
     expect(UserTradesSchema.parse(await trades.json()).trades).toHaveLength(1);
+  });
+
+  it("ends the demo portfolio history at the current position value instead of its midnight snapshot", async () => {
+    const [user] = await db
+      .select()
+      .from(schema.users)
+      .where(inArray(schema.users.walletAddress, [demoWallet]));
+    await db.insert(schema.portfolioSnapshots).values({
+      userId: user!.id,
+      day: "2026-01-02",
+      valueUsd: "15",
+      positionsValueUsd: "15",
+    });
+    const first = Math.floor(Date.now() / 1000);
+    const { profile, history } = {
+      profile: TraderProfileSchema.parse(await (await request(demoWallet)).json()),
+      history: (await (await request(demoWallet, "/portfolio/history?range=all")).json()) as {
+        points: { time: number; valueUsd: number }[];
+      },
+    };
+    expect(history.points[0]?.valueUsd).toBe(15);
+    const latest = history.points.at(-1)!;
+    expect(latest.valueUsd).toBe(profile.positions.reduce((total, position) => total + position.valueUsd, 0));
+    expect(latest.valueUsd).toBeGreaterThan(15);
+    expect(latest.time).toBeGreaterThanOrEqual(first);
   });
 
   it("reports null ranks if indexing is disabled or the Redis member is absent", async () => {
