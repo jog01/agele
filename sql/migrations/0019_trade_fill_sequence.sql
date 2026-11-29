@@ -4,8 +4,7 @@ CREATE SEQUENCE "trades_fill_sequence_seq" OWNED BY "trades"."fill_sequence";
 --> statement-breakpoint
 WITH ordered_fills AS (
   SELECT "id", row_number() OVER (
-    ORDER BY "executed_at", "slot", "transaction_index", "event_index",
-      CASE WHEN "side" = 'buy' THEN 0 ELSE 1 END, "id"
+    ORDER BY "executed_at", "slot", "transaction_index", "event_index", "id"
   ) AS sequence
   FROM "trades"
 )

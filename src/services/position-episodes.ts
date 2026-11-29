@@ -33,11 +33,11 @@ function orderedFills(trades: Trade[]) {
 export function positionEpisodes(trades: Trade[]) {
   const episodes: PositionEpisode[] = [];
   const open = new Map<string, PositionEpisode>();
-  for (const trade of orderedFills(trades)) {
+  function applyFill(trade: Trade) {
     let position = open.get(trade.mint);
     const amount = decimal(trade.tokenAmount);
     const usd = decimal(trade.quoteAmountUsd);
-    if (amount <= 0n) continue;
+    if (amount <= 0n) return;
     if (trade.side === "buy") {
       if (!position) {
         position = {
@@ -62,7 +62,7 @@ export function positionEpisodes(trades: Trade[]) {
       position.invested += usd;
       position.bought += amount;
     } else {
-      if (!position) continue;
+      if (!position) return;
       let sold = amount;
       if (sold > position.quantity) sold = position.quantity;
       const proceeds = (usd * sold) / amount;
@@ -86,6 +86,29 @@ export function positionEpisodes(trades: Trade[]) {
     }
     position.fills.push(trade);
   }
+
+  let tied: Trade[] = [];
+  function applyUnorderedGroup() {
+    const deferredSells: Trade[] = [];
+    for (const trade of tied) {
+      if (trade.side !== "sell") continue;
+      if (decimal(trade.tokenAmount) <= (open.get(trade.mint)?.quantity ?? 0n)) applyFill(trade);
+      else deferredSells.push(trade);
+    }
+    for (const trade of tied) if (trade.side === "buy") applyFill(trade);
+    for (const trade of deferredSells) applyFill(trade);
+    tied = [];
+  }
+
+  for (const trade of orderedFills(trades)) {
+    const hasChainOrder = trade.slot !== null || trade.transactionIndex !== null || trade.eventIndex !== null;
+    if (tied.length && (hasChainOrder || tied[0]!.executedAt.getTime() !== trade.executedAt.getTime())) {
+      applyUnorderedGroup();
+    }
+    if (hasChainOrder) applyFill(trade);
+    else tied.push(trade);
+  }
+  if (tied.length) applyUnorderedGroup();
   return episodes;
 }
 

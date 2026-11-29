@@ -5,6 +5,7 @@ import { InMemoryFollowRepository } from "../src/repositories/follow.repository"
 import type { PositionLeaderboardRepository } from "../src/repositories/position-leaderboard.repository";
 import { PositionsLeaderboardSchema } from "../src/schemas/social";
 import { demoAssetUrl } from "../src/services/demo-assets";
+import { positionEpisodes, valueEpisode } from "../src/services/position-episodes";
 import {
   PositionLeaderboardService,
   type PositionsLeaderboardFilter,
@@ -230,6 +231,31 @@ describe("PositionLeaderboardService", () => {
     };
   }
   const query: PositionsLeaderboardFilter = { window: "all", limit: 25 };
+
+  it("resolves legacy ties against the existing balance before ranking closed positions", async () => {
+    const at = FIXED_NOW - HOUR;
+    const opening = trade("reentry", "buy", 100, at - HOUR);
+    const exit = { ...trade("reentry", "sell", 150, at), fillSequence: 2n };
+    const reentry = { ...trade("reentry", "buy", 200, at), fillSequence: 1n };
+    const newBuy = { ...trade("round-trip", "buy", 60, at), fillSequence: 4n };
+    const newSell = { ...trade("round-trip", "sell", 80, at), fillSequence: 3n };
+    const fills = [reentry, newSell, opening, newBuy, exit];
+    const episodes = positionEpisodes(fills.filter((fill) => fill.userId === "reentry"));
+    expect(episodes.map(({ fills }) => fills.map(({ id }) => id))).toEqual([
+      [opening.id, exit.id],
+      [reentry.id],
+    ]);
+    expect(valueEpisode(episodes[1]!, 30)).toMatchObject({
+      quantity: 10,
+      remainingCostBasisUsd: 200,
+      realizedPnlUsd: 0,
+    });
+    const { entries } = await setup(fills).service.leaderboard(query);
+    expect(entries.map(({ positionId, realizedPnlUsd }) => [positionId, realizedPnlUsd])).toEqual([
+      [opening.id, 50],
+      [newBuy.id, 20],
+    ]);
+  });
 
   it("ranks only closed positions by realized PnL", async () => {
     const { service } = setup([

@@ -753,7 +753,7 @@ describe("public trader profiles", () => {
     });
   });
 
-  it("backfills a legacy opening buy ahead of an exit stored first at the same time", async () => {
+  it("replays a legacy opening buy before its exit even when the backfilled sell sequence comes first", async () => {
     const migration = await Bun.file(
       new URL("../sql/migrations/0019_trade_fill_sequence.sql", import.meta.url),
     ).text();
@@ -774,7 +774,9 @@ describe("public trader profiles", () => {
       `);
       for (const statement of migration.split("--> statement-breakpoint"))
         await tx.execute(pgSql.raw(statement));
-      const [episode] = positionEpisodes(await tx.select().from(schema.trades));
+      const fills = await tx.select().from(schema.trades).orderBy(schema.trades.fillSequence);
+      expect(fills.map(({ id }) => id)).toEqual([sellId, buyId]);
+      const [episode] = positionEpisodes(fills);
       expect(episode?.fills.map(({ id }) => id)).toEqual([buyId, sellId]);
       expect(episode?.closedAt).toEqual(at);
       expect(valueEpisode(episode!, null).realizedPnlUsd).toBe(50);
@@ -783,7 +785,7 @@ describe("public trader profiles", () => {
         values (${ids[3]!}, ${mint}, 'buy', 10, 200, 20, 'new-buy', ${at.toISOString()})
         returning fill_sequence
       `);
-      expect(BigInt(inserted!.fill_sequence)).toBeGreaterThan(episode!.fills.at(-1)!.fillSequence);
+      expect(BigInt(inserted!.fill_sequence)).toBeGreaterThan(fills.at(-1)!.fillSequence);
       await tx.execute(pgSql`drop schema ${pgSql.identifier(namespace)} cascade`);
     });
   });
