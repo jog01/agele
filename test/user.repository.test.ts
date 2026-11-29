@@ -17,6 +17,7 @@ function setup(conflicts: string[], insertError?: Error) {
     avatarUrl: null,
     bio: null,
     demo: false,
+    verified: false,
     createdAt: new Date(),
     updatedAt: new Date(),
   };

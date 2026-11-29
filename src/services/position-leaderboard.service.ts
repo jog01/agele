@@ -169,6 +169,7 @@ export class PositionLeaderboardService {
           handle: trader.handle ?? trader.wallet.slice(0, 8),
           displayName: trader.displayName,
           avatarUrl: trader.avatarUrl,
+          verified: trader.verified,
         },
         token: { mint: token.mint, symbol: token.symbol, name: token.name, imageUrl: token.imageUrl },
         totalInvestedUsd,

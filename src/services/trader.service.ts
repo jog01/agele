@@ -94,6 +94,7 @@ export class TraderService {
         handle: user.handle ?? canonical.slice(0, 8),
         displayName: user.displayName,
         avatarUrl: user.avatarUrl,
+        verified: user.verified,
         bio: user.bio,
         joinedAt: unix(user.createdAt),
         tradeCount: fills.length,

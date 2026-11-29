@@ -89,6 +89,7 @@ export class TokenActivityService {
           return {
             wallet: row.wallet,
             handle: row.handle ?? (row.wallet ?? row.userId).slice(0, 8),
+            verified: row.verified,
             buys: row.buys,
             sells: row.sells,
             volumeUsd: Number(row.volumeUsd),

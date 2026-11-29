@@ -175,6 +175,7 @@ describe("indexed token positions and traders", () => {
           ? {
               wallet: addresses[0]!,
               handle: `Alice-${mint}`,
+              verified: false,
               buys: 1,
               sells: 1,
               volumeUsd: 160,
@@ -185,6 +186,7 @@ describe("indexed token positions and traders", () => {
           : {
               wallet: null,
               handle: id.slice(0, 8),
+              verified: false,
               buys: 1,
               sells: 1,
               volumeUsd: 160,
@@ -199,6 +201,7 @@ describe("indexed token positions and traders", () => {
         {
           wallet: addresses[2]!,
           handle: addresses[2]!.slice(0, 8),
+          verified: false,
           buys: 1,
           sells: 0,
           volumeUsd: 20,

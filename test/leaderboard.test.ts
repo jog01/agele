@@ -17,7 +17,12 @@ function setup() {
       trades.filter((trade) => trade.executedAt >= since && (!userId || trade.userId === userId)),
     getPositions: async (userId) => positions.filter((position) => !userId || position.userId === userId),
     getUsers: async (ids) =>
-      ids.map((id) => ({ id, wallet: `${id}-wallet-address`, handle: id === "alice" ? "Alice" : null })),
+      ids.map((id) => ({
+        id,
+        wallet: `${id}-wallet-address`,
+        handle: id === "alice" ? "Alice" : null,
+        verified: id === "alice",
+      })),
   };
   const store = new MemoryLeaderboard();
   const leaderboard = new LeaderboardService(

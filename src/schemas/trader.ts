@@ -1,4 +1,5 @@
 import { z } from "@hono/zod-openapi";
+import { traderVerification } from "./common";
 import { PortfolioHistorySchema, UserTradeSchema } from "./portfolio";
 import { LeaderboardEntrySchema, MostLikedThesisSchema } from "./social";
 import { TokenPositionSchema } from "./token-activity";
@@ -7,6 +8,7 @@ export const TraderParam = z.object({ wallet: z.string().min(32).max(44) });
 const stats = LeaderboardEntrySchema.omit({
   wallet: true,
   handle: true,
+  verified: true,
   isFollowing: true,
   rank: true,
   source: true,
@@ -25,6 +27,7 @@ const TopTradeSchema = z.object({
 const PositionFillSchema = UserTradeSchema.extend({ marketCapUsd: z.number().nullable() });
 export const TraderProfileSchema = z
   .object({
+    ...traderVerification,
     wallet: z.string(),
     handle: z.string(),
     displayName: z.string().nullable(),
@@ -52,6 +55,7 @@ export const TraderProfileSchema = z
   .openapi("TraderProfile");
 
 export const TraderSearchResultSchema = TraderProfileSchema.pick({
+  verified: true,
   wallet: true,
   handle: true,
   displayName: true,

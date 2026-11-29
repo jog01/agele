@@ -14,6 +14,7 @@ export type TokenHolderUserRow = {
   handle: string | null;
   displayName: string | null;
   avatarUrl: string | null;
+  verified: boolean;
   seeded: boolean;
   addresses: string[];
   quantity: string | null;
@@ -72,6 +73,7 @@ export class PgTokenActivityRepository {
         userId: totals.userId,
         wallet: users.walletAddress,
         handle: users.handle,
+        verified: users.verified,
         seeded: users.demo,
         volumeUsd: totals.volumeUsd,
         buys: totals.buys,
@@ -103,7 +105,7 @@ export class PgTokenActivityRepository {
           select w.address from wallets w where w.user_id = u.id and w.chain_type = 'solana'
           order by w.is_primary desc, w.address limit 1
         )) as wallet,
-        u.handle, u.display_name as "displayName", u.avatar_url as "avatarUrl", u.demo as seeded,
+        u.handle, u.display_name as "displayName", u.avatar_url as "avatarUrl", u.verified, u.demo as seeded,
         array_remove(array_prepend(u.wallet_address, coalesce((
           select array_agg(w.address) from wallets w where w.user_id = u.id and w.chain_type = 'solana'
         ), '{}'::text[])), null) as addresses,

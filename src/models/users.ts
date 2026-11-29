@@ -9,6 +9,7 @@ export const users = pgTable("users", {
   avatarUrl: text(),
   bio: text(),
   demo: boolean().notNull().default(false),
+  verified: boolean().notNull().default(false),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true })
     .notNull()

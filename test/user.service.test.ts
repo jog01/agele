@@ -22,6 +22,7 @@ function setup(linked: LinkedWallet[], fails = false, storedWallets: UserWithWal
     avatarUrl: null,
     bio: null,
     demo: false,
+    verified: false,
     createdAt: new Date(),
     updatedAt: new Date(),
     wallets: storedWallets,
