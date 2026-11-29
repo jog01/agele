@@ -69,8 +69,15 @@ export const HolderPositionSchema = z
   .object({
     positionId: z.string().describe("Opening fill ID of the open position, for replay"),
     firstBoughtAt: z.number().int().describe("Unix seconds"),
-    investedUsd: z.number(),
+    investedUsd: z.number().describe("Sum of buys for this open position, before any sales"),
     avgEntryMarketCapUsd: z.number().nullable(),
+    valueUsd: z
+      .number()
+      .describe(
+        "Current value of the Agele position; in all scope the outer valueUsd represents the market wallet",
+      ),
+    remainingCostBasisUsd: z.number().describe("Cost basis of the remaining position"),
+    realizedProceedsUsd: z.number().describe("Sale proceeds attributed to this position"),
     realizedPnlUsd: z.number(),
     unrealizedPnlUsd: z.number(),
     pnlUsd: z.number(),

@@ -9,7 +9,7 @@ import type { LeaderboardService } from "./leaderboard.service";
 import type { MarketDataProvider } from "./market-data";
 import { optionalQuote, type PositionQuote } from "./market-data/position-quotes";
 import type { PortfolioService } from "./portfolio.service";
-import { type PositionEpisode, positionEpisodes, weightedCap } from "./position-episodes";
+import { type PositionEpisode, positionEpisodes, valueEpisode, weightedCap } from "./position-episodes";
 import { decodeCursor, encodeCursor } from "./social/cursor";
 
 const unix = (date: Date) => Math.floor(date.getTime() / 1000);
@@ -150,16 +150,12 @@ export class TraderService {
   async position(wallet: string, mint: string, positionId?: string) {
     const { user, episode, token } = await this.resolvePosition(wallet, mint, positionId);
     const market = episode.closedAt ? null : await optionalQuote(() => this.positionQuote(mint, user.demo));
-    const remaining = number(episode.quantity);
     const entry = number(divide(episode.invested, episode.bought));
-    const avgCost = episode.quantity ? number(divide(episode.costBasis, episode.quantity)) : entry;
     const lastFill = episode.fills.at(-1)!;
     const marketPrice = market?.priceUsd && market.priceUsd > 0 ? market.priceUsd : null;
     const availablePrice = episode.closedAt ? Number(lastFill.priceUsd) : marketPrice;
-    const price = availablePrice ?? avgCost;
+    const valuation = valueEpisode(episode, availablePrice);
     const firstBuyPrice = Number(episode.fills[0]!.priceUsd);
-    const realizedPnlUsd = number(episode.realizedPnl);
-    const unrealizedPnlUsd = availablePrice === null ? 0 : remaining * price - number(episode.costBasis);
     return {
       source: user.demo ? "demo" : "indexed",
       position: {
@@ -170,19 +166,21 @@ export class TraderService {
         imageUrl: token.imageUrl,
         openedAt: unix(episode.openedAt),
         closedAt: episode.closedAt ? unix(episode.closedAt) : null,
-        quantity: remaining,
+        quantity: valuation.quantity,
         avgEntryUsd: entry,
         avgEntryMarketCapUsd: weightedCap(episode.fills, "buy"),
         avgExitMarketCapUsd: weightedCap(episode.fills, "sell"),
-        totalInvestedUsd: invested(episode),
-        pnlPct: percent(realizedPnlUsd + unrealizedPnlUsd, invested(episode)),
-        avgCostUsd: avgCost,
-        priceUsd: price,
+        totalInvestedUsd: valuation.investedUsd,
+        pnlPct: valuation.pnlPct,
+        avgCostUsd: valuation.avgCostUsd,
+        priceUsd: valuation.priceUsd,
         priceSinceFirstBuyPct:
           firstBuyPrice > 0 && availablePrice !== null ? (availablePrice / firstBuyPrice - 1) * 100 : null,
-        valueUsd: remaining * price,
-        realizedPnlUsd,
-        unrealizedPnlUsd,
+        valueUsd: valuation.valueUsd,
+        remainingCostBasisUsd: valuation.remainingCostBasisUsd,
+        realizedProceedsUsd: valuation.realizedProceedsUsd,
+        realizedPnlUsd: valuation.realizedPnlUsd,
+        unrealizedPnlUsd: valuation.unrealizedPnlUsd,
         fills: episode.fills.map((fill) => transaction(fill, token)),
       },
     };

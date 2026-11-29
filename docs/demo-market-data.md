@@ -95,4 +95,6 @@ Demo and live use the same response schemas. See [OpenAPI](../openapi.json) for 
 
 The feed publishes recorded trade updates for subscribed `token:<mint>:trades` topics, including SOL, with the same `Trade` shape and IDs as REST. REST candle snapshots remain the source for recorded OHLCV.
 
+Holder position PnL is `position.valueUsd + position.realizedProceedsUsd - position.investedUsd`. Unrealized PnL uses `position.remainingCostBasisUsd`, not lifetime buys. In `scope=all`, the outer `valueUsd` belongs to the market wallet; use the nested value when showing Agele position PnL.
+
 On API startup, legacy seed fills are repriced in place, position accounting is rebuilt, and daily and hourly snapshots are revalued using all demo fills executed by each snapshot time. When the feed simulator resumes, it reprices stored demo chain trades from their SOL legs and updates dependent candles and latest quotes. Live rows and providers, including quotes for real wallet balances, and response shapes are unchanged.

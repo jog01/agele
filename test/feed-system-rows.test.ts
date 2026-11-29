@@ -9,6 +9,7 @@ import { PgSocialRepository } from "../src/repositories/social.repository";
 import { type FeedItemDto, FeedSchema } from "../src/schemas/social";
 import { type CandleDto, CandleSchema, TokenSchema } from "../src/schemas/token";
 import { TokenHolderListSchema } from "../src/schemas/token-activity";
+import { TraderPositionSchema } from "../src/schemas/trader";
 import { recordedLaunch } from "../src/services/chain-ingest/demo-metadata";
 import type { ChainEvent } from "../src/services/chain-ingest/events";
 import { IngestService } from "../src/services/chain-ingest/service";
@@ -80,6 +81,52 @@ afterAll(async () => {
 });
 
 describe("feed system rows", () => {
+  it("reconciles every seeded holder against the same episode and its sale fills", async () => {
+    let checked = 0;
+    let withSales = 0;
+    for (const mint of MockMarketDataProvider.mints) {
+      const res = await app.request(`/v1/tokens/${mint}/holders?scope=traders&limit=50`);
+      expect(res.status).toBe(200);
+      const { holders } = TokenHolderListSchema.parse(await res.json());
+      for (const { trader, position, amount, valueUsd } of holders) {
+        expect(trader?.source).toBe("demo");
+        expect(position).not.toBeNull();
+        const {
+          positionId,
+          investedUsd,
+          realizedProceedsUsd,
+          remainingCostBasisUsd,
+          realizedPnlUsd,
+          unrealizedPnlUsd,
+          pnlUsd,
+          pnlPct,
+        } = position!;
+        const response = await app.request(
+          `/v1/traders/${trader!.wallet}/positions/${mint}?positionId=${positionId}`,
+        );
+        expect(response.status).toBe(200);
+        const replay = TraderPositionSchema.parse(await response.json());
+        const invested = replay.fills.filter((f) => f.side === "buy").reduce((sum, f) => sum + f.valueUsd, 0);
+        const proceeds = replay.fills
+          .filter((f) => f.side === "sell")
+          .reduce((sum, f) => sum + f.valueUsd, 0);
+        expect(investedUsd).toBeCloseTo(invested, 6);
+        expect(realizedProceedsUsd).toBeCloseTo(proceeds, 6);
+        expect(valueUsd).toBeCloseTo(replay.valueUsd, 2);
+        expect(position!.valueUsd).toBe(valueUsd);
+        expect(amount).toBeCloseTo(replay.quantity, 8);
+        expect(realizedPnlUsd).toBeCloseTo(proceeds - (invested - remainingCostBasisUsd), 6);
+        expect(unrealizedPnlUsd).toBeCloseTo(valueUsd - remainingCostBasisUsd, 6);
+        expect(pnlUsd).toBeCloseTo(valueUsd + proceeds - invested, 6);
+        expect(pnlPct).toBeCloseTo((pnlUsd / investedUsd) * 100, 6);
+        checked++;
+        if (proceeds > 0) withSales++;
+      }
+    }
+    expect(checked).toBeGreaterThanOrEqual(12);
+    expect(withSales).toBeGreaterThan(0);
+  });
+
   it("separates SOL market holders from Agele-tracked positions and measures coverage against supply", async () => {
     const mint = MockMarketDataProvider.mints[0]!;
     const sol = await app.request(`/v1/tokens/${mint}`);

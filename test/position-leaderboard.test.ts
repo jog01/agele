@@ -58,6 +58,7 @@ describe("GET /v1/leaderboard/positions on the seeded demo store", () => {
       expect(entry.token.imageUrl).toStartWith("https://");
       expect(entry.avgEntryMarketCapUsd).toBeGreaterThan(0);
       expect(entry.totalInvestedUsd).toBeGreaterThan(0);
+      expect(entry.realizedPnlUsd).toBeCloseTo(entry.realizedProceedsUsd - entry.totalInvestedUsd, 6);
       expect(entry.pnlPct).toBeCloseTo((100 * entry.realizedPnlUsd) / entry.totalInvestedUsd, 6);
       expect(entry.holdSeconds).toBe(entry.closedAt - entry.openedAt);
       expect(entry.thesis?.body).toStartWith(entry.token.symbol);

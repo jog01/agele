@@ -230,7 +230,8 @@ flowchart TD
   Any). Filters apply before ranking, so `rank` counts matching positions, and
   the opaque `nextCursor` pages by realized PnL then position ID. Rows carry
   the trader, token, `positionId` (the replay ID), `totalInvestedUsd`,
-  `realizedPnlUsd`, `pnlPct`, token-weighted `avgEntryMarketCapUsd`,
+  `realizedProceedsUsd`, `realizedPnlUsd` (sale proceeds minus invested),
+  `pnlPct`, token-weighted `avgEntryMarketCapUsd`,
   `holdSeconds`, open/close times and the latest thesis version, or null.
   Signed-in viewers also get `isFollowing`. Each window's ranking is rebuilt
   from PostgreSQL fills at most every 30 seconds per API process. The demo seed

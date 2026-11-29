@@ -511,13 +511,26 @@
             "description": "Unix seconds"
           },
           "investedUsd": {
-            "type": "number"
+            "type": "number",
+            "description": "Sum of buys for this open position, before any sales"
           },
           "avgEntryMarketCapUsd": {
             "type": [
               "number",
               "null"
             ]
+          },
+          "valueUsd": {
+            "type": "number",
+            "description": "Current value of the Agele position; in all scope the outer valueUsd represents the market wallet"
+          },
+          "remainingCostBasisUsd": {
+            "type": "number",
+            "description": "Cost basis of the remaining position"
+          },
+          "realizedProceedsUsd": {
+            "type": "number",
+            "description": "Sale proceeds attributed to this position"
           },
           "realizedPnlUsd": {
             "type": "number"
@@ -537,6 +550,9 @@
           "firstBoughtAt",
           "investedUsd",
           "avgEntryMarketCapUsd",
+          "valueUsd",
+          "remainingCostBasisUsd",
+          "realizedProceedsUsd",
           "realizedPnlUsd",
           "unrealizedPnlUsd",
           "pnlUsd",
@@ -1370,6 +1386,14 @@
           "valueUsd": {
             "type": "number"
           },
+          "remainingCostBasisUsd": {
+            "type": "number",
+            "description": "Cost basis of the remaining position"
+          },
+          "realizedProceedsUsd": {
+            "type": "number",
+            "description": "Sale proceeds attributed to this position"
+          },
           "realizedPnlUsd": {
             "type": "number"
           },
@@ -1419,6 +1443,8 @@
           "priceUsd",
           "priceSinceFirstBuyPct",
           "valueUsd",
+          "remainingCostBasisUsd",
+          "realizedProceedsUsd",
           "realizedPnlUsd",
           "unrealizedPnlUsd",
           "fills"
@@ -2511,6 +2537,10 @@
             "type": "number",
             "description": "Sum of the position's buys in USD"
           },
+          "realizedProceedsUsd": {
+            "type": "number",
+            "description": "Sale proceeds for the closed position; subtract totalInvestedUsd to get realizedPnlUsd"
+          },
           "realizedPnlUsd": {
             "type": "number"
           },
@@ -2575,6 +2605,7 @@
           "trader",
           "token",
           "totalInvestedUsd",
+          "realizedProceedsUsd",
           "realizedPnlUsd",
           "pnlPct",
           "avgEntryMarketCapUsd",

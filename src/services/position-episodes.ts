@@ -1,4 +1,4 @@
-import { decimal } from "../lib/decimal";
+import { decimal, divide, formatDecimal } from "../lib/decimal";
 import type { Trade } from "../models";
 
 export interface PositionEpisode {
@@ -10,6 +10,7 @@ export interface PositionEpisode {
   costBasis: bigint;
   invested: bigint;
   bought: bigint;
+  realizedProceeds: bigint;
   realizedPnl: bigint;
   fills: Trade[];
 }
@@ -40,6 +41,7 @@ export function positionEpisodes(trades: Trade[]) {
           costBasis: 0n,
           invested: 0n,
           bought: 0n,
+          realizedProceeds: 0n,
           realizedPnl: 0n,
           fills: [],
         };
@@ -63,7 +65,8 @@ export function positionEpisodes(trades: Trade[]) {
         sold === position.quantity || impliedBasis < 0n || impliedBasis > position.costBasis
           ? weightedBasis
           : impliedBasis;
-      position.realizedPnl += realized;
+      position.realizedProceeds += proceeds;
+      position.realizedPnl += proceeds - basis;
       position.quantity -= sold;
       position.costBasis -= basis;
       if (!position.quantity) {
@@ -74,6 +77,36 @@ export function positionEpisodes(trades: Trade[]) {
     position.fills.push(trade);
   }
   return episodes;
+}
+
+export function valueEpisode(episode: PositionEpisode, quote: number | null) {
+  const number = (value: bigint) => Number(formatDecimal(value));
+  const quantity = number(episode.quantity);
+  const investedUsd = number(episode.invested);
+  const remainingCostBasisUsd = number(episode.costBasis);
+  const avgCostUsd = number(
+    divide(episode.quantity ? episode.costBasis : episode.invested, episode.quantity || episode.bought),
+  );
+  const priceUsd = quote ?? avgCostUsd;
+  const valueUsd = quote === null ? remainingCostBasisUsd : quantity * priceUsd;
+  const realizedProceedsUsd = number(episode.realizedProceeds);
+  const realizedPnlUsd = number(episode.realizedPnl);
+  const unrealizedPnlUsd = valueUsd - remainingCostBasisUsd;
+  const pnlUsd = realizedPnlUsd + unrealizedPnlUsd;
+  const pnlPct = investedUsd > 0 ? (100 * pnlUsd) / investedUsd : 0;
+  return {
+    quantity,
+    investedUsd,
+    remainingCostBasisUsd,
+    avgCostUsd,
+    priceUsd,
+    valueUsd,
+    realizedProceedsUsd,
+    realizedPnlUsd,
+    unrealizedPnlUsd,
+    pnlUsd,
+    pnlPct,
+  };
 }
 
 /** Token-weighted average market cap of one side's fills, or null when any fill lacks cap data. */

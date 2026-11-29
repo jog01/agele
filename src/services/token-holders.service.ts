@@ -1,5 +1,4 @@
 import type { z } from "@hono/zod-openapi";
-import { divide, formatDecimal } from "../lib/decimal";
 import { notFound, unauthorized } from "../lib/errors";
 import type { Trade } from "../models";
 import type { FollowRepository } from "../repositories/follow.repository";
@@ -10,7 +9,7 @@ import type {
 import type { TokenHolderListSchema, TokenHoldersQuery } from "../schemas/token-activity";
 import type { MarketDataProvider } from "./market-data";
 import { cachePositionQuotes, type PositionQuote } from "./market-data/position-quotes";
-import { positionEpisodes, weightedCap } from "./position-episodes";
+import { positionEpisodes, valueEpisode, weightedCap } from "./position-episodes";
 
 type HolderList = z.infer<typeof TokenHolderListSchema>;
 type Holder = HolderList["holders"][number];
@@ -18,7 +17,6 @@ type HolderOptions = z.output<typeof TokenHoldersQuery>;
 
 export const TRADER_HOLDER_CAP = 200;
 const unix = (date: Date) => Math.floor(date.getTime() / 1000);
-const number = (value: bigint) => Number(formatDecimal(value));
 const validPrice = (price: number | undefined) =>
   price !== undefined && Number.isFinite(price) && price > 0 ? price : null;
 
@@ -66,22 +64,19 @@ export class TokenHoldersService {
               isFollowed: followedSet.has(holder.wallet) || social.addresses.some((a) => followedSet.has(a)),
             };
           })
-        : await Promise.all(
-            users.map(async (user, index) => {
-              const social = enrich(user);
-              const amount = Number(user.quantity);
-              const price = validPrice((await quote(mint, user.seeded))?.priceUsd) ?? social.avgCost;
-              return {
-                rank: index + 1,
-                wallet: user.wallet ?? user.addresses[0] ?? "",
-                amount,
-                pctSupply: supply > 0 ? (100 * amount) / supply : 0,
-                valueUsd: amount * price,
-                ...social,
-                isFollowed: social.addresses.some((a) => followedSet.has(a)),
-              };
-            }),
-          );
+        : users.map((user, index) => {
+            const social = enrich(user);
+            const amount = Number(user.quantity);
+            return {
+              rank: index + 1,
+              wallet: user.wallet ?? user.addresses[0] ?? "",
+              amount,
+              pctSupply: supply > 0 ? (100 * amount) / supply : 0,
+              valueUsd: social.position?.valueUsd ?? amount * social.price,
+              ...social,
+              isFollowed: social.addresses.some((a) => followedSet.has(a)),
+            };
+          });
 
     const holders = rows
       .filter(
@@ -94,9 +89,9 @@ export class TokenHoldersService {
       .map(
         ({
           addresses: _addresses,
-          avgCost: _avgCost,
+          price: _price,
           ...row
-        }: Holder & { addresses?: string[]; avgCost?: number }) => row,
+        }: Holder & { addresses?: string[]; price?: number }) => row,
       );
 
     return {
@@ -124,7 +119,7 @@ export class TokenHoldersService {
 
     return (user: TokenHolderUserRow | undefined) => {
       if (!user)
-        return { trader: null, position: null, latestThesis: null, addresses: [] as string[], avgCost: 0 };
+        return { trader: null, position: null, latestThesis: null, addresses: [] as string[], price: 0 };
       const episodes = positionEpisodes(byUser.get(user.userId) ?? []);
       const closed = episodes.filter((episode) => episode.closedAt);
       const avgHoldSeconds = closed.length
@@ -135,22 +130,30 @@ export class TokenHoldersService {
         : null;
       const open = episodes.findLast((episode) => episode.mint === mint && !episode.closedAt);
       const price = prices.get(user.seeded) ?? null;
-      const avgCost = open && open.quantity > 0n ? number(divide(open.costBasis, open.quantity)) : 0;
       let position: Holder["position"] = null;
       if (open) {
-        const invested = number(open.invested);
-        const realized = number(open.realizedPnl);
-        const unrealized = price === null ? 0 : number(open.quantity) * price - number(open.costBasis);
-        const pnl = realized + unrealized;
+        const {
+          investedUsd,
+          realizedProceedsUsd,
+          remainingCostBasisUsd,
+          valueUsd,
+          realizedPnlUsd,
+          unrealizedPnlUsd,
+          pnlUsd,
+          pnlPct,
+        } = valueEpisode(open, price);
         position = {
           positionId: open.id,
           firstBoughtAt: unix(open.openedAt),
-          investedUsd: invested,
+          investedUsd,
           avgEntryMarketCapUsd: weightedCap(open.fills, "buy"),
-          realizedPnlUsd: realized,
-          unrealizedPnlUsd: unrealized,
-          pnlUsd: pnl,
-          pnlPct: invested > 0 ? (100 * pnl) / invested : 0,
+          realizedProceedsUsd,
+          remainingCostBasisUsd,
+          valueUsd,
+          realizedPnlUsd,
+          unrealizedPnlUsd,
+          pnlUsd,
+          pnlPct,
         };
       }
       return {
@@ -178,7 +181,7 @@ export class TokenHoldersService {
               }
             : null,
         addresses: user.addresses,
-        avgCost,
+        price: price ?? 0,
       };
     };
   }

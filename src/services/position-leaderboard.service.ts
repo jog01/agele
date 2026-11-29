@@ -1,4 +1,3 @@
-import { formatDecimal } from "../lib/decimal";
 import { badRequest } from "../lib/errors";
 import type { FollowRepository } from "../repositories/follow.repository";
 import type { PositionLeaderboardRepository } from "../repositories/position-leaderboard.repository";
@@ -7,7 +6,7 @@ import type {
   PositionsLeaderboardEntryDto,
   PositionsLeaderboardWindowValue,
 } from "../schemas/social";
-import { positionEpisodes, weightedCap } from "./position-episodes";
+import { positionEpisodes, valueEpisode, weightedCap } from "./position-episodes";
 
 const DAY = 86_400_000;
 const WINDOW_MS: Record<PositionsLeaderboardWindowValue, number | null> = {
@@ -42,7 +41,6 @@ export interface PositionsLeaderboardFilter {
 }
 
 const unix = (time: number) => Math.floor(time / 1000);
-const number = (value: bigint) => Number(formatDecimal(value));
 const encodeCursor = (cursor: Cursor) =>
   Buffer.from(JSON.stringify({ pnl: cursor.pnl, id: cursor.id })).toString("base64url");
 function decodeCursor(value: string): Cursor {
@@ -157,8 +155,7 @@ export class PositionLeaderboardService {
       const trader = traderById.get(episode.fills[0]!.userId);
       const token = tokenByMint.get(episode.mint);
       if (!trader?.wallet || !token) continue;
-      const totalInvestedUsd = number(episode.invested);
-      const realizedPnlUsd = number(episode.realizedPnl);
+      const { investedUsd, realizedProceedsUsd, realizedPnlUsd, pnlPct } = valueEpisode(episode, null);
       const thesis = thesisByPosition.get(episode.id);
       const openedAt = unix(episode.openedAt.getTime());
       const closedAt = unix(episode.closedAt!.getTime());
@@ -172,9 +169,10 @@ export class PositionLeaderboardService {
           verified: trader.verified,
         },
         token: { mint: token.mint, symbol: token.symbol, name: token.name, imageUrl: token.imageUrl },
-        totalInvestedUsd,
+        totalInvestedUsd: investedUsd,
+        realizedProceedsUsd,
         realizedPnlUsd,
-        pnlPct: (100 * realizedPnlUsd) / totalInvestedUsd,
+        pnlPct,
         avgEntryMarketCapUsd: weightedCap(episode.fills, "buy"),
         holdSeconds: Math.max(0, closedAt - openedAt),
         openedAt,
