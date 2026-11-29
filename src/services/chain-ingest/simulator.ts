@@ -22,6 +22,7 @@ const swapProgram = PROGRAMS.pumpSwap;
 const launchInterval = 600;
 const youngestSeedAge = 3 * 60;
 const oldestSeedAge = 3 * 86_400;
+const youngestEstablishedSeedAge = 75 * 60;
 const base58 = getBase58Decoder();
 
 export class Curve {
@@ -269,9 +270,13 @@ function seedMarkets(origin: number, firstLaunch: number, missing?: ReadonlySet<
   const markets: DemoState["markets"] = [];
   for (const [index, launch] of launches.entries()) {
     if (missing && !missing.has(launch.mint)) continue;
-    const age = Math.round(
-      oldestSeedAge * (youngestSeedAge / oldestSeedAge) ** (index / Math.max(1, launches.length - 1)),
-    );
+    const age =
+      index === launches.length - 1 && index > 0
+        ? youngestSeedAge
+        : Math.round(
+            oldestSeedAge *
+              (youngestEstablishedSeedAge / oldestSeedAge) ** (index / Math.max(1, launches.length - 2)),
+          );
     const time = origin - age;
     const market: Market = { address: launch.bondingCurve, venue: "pump.fun", programId: pumpProgram };
     const ref = (blockTime: number, signature: string, eventIndex: number) => ({
