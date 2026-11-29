@@ -474,6 +474,36 @@ describe("public trader profiles", () => {
     });
   });
 
+  it("interpolates the demo change baseline at the exact start of a bounded window", async () => {
+    const hour = 3_600_000;
+    const now = Date.UTC(2026, 0, 11, 14, 30);
+    const userId = ids[2]!;
+    const repo = new PgPortfolioRepository(db);
+    const history = new PortfolioService(
+      repo,
+      market,
+      {
+        getBalances: async () => {
+          throw new Error("must not request balances");
+        },
+      },
+      () => now,
+    );
+    await repo.upsertHourlyPositions(userId, new Date(now - 24.5 * hour), "8");
+    await repo.upsertHourlyPositions(userId, new Date(now - 23.5 * hour), "20");
+    await repo.upsertSnapshot(userId, "2026-01-04", "999", "6");
+    await repo.upsertSnapshot(userId, "2026-01-05", "999", "30");
+    for (const [range, hours, baseline] of [
+      ["24h", 24, 14],
+      ["7d", 7 * 24, 20.5],
+    ] as const) {
+      const result = await history.getPublicPositionsHistory(userId, range, true);
+      expect(result.points[0]).toEqual({ time: (now - hours * hour) / 1000, valueUsd: baseline });
+      expect(result.points.at(-1)).toEqual({ time: now / 1000, valueUsd: 30 });
+      expect("changeUsd" in result && result.changeUsd).toBe(30 - baseline);
+    }
+  });
+
   it("keyset-paginates distinct followers, returns following edges and annotates mutuals", async () => {
     const result = await request(wallets[4], "/followers?limit=1");
     const page = TraderConnectionsSchema.parse(await result.json());

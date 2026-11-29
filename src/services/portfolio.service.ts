@@ -125,21 +125,37 @@ export class PortfolioService {
           time: Date.parse(`${row.day}T00:00:00Z`) / 1000,
           valueUsd: Number(row.valueUsd),
         }));
-    const last = points.at(-1);
+    let baselineTime = start / 1000;
+    let closingTime = end / 1000;
     if (includeCurrent) {
       const { positions } = await this.getPositionSummary(userId);
       const current = {
         time: Math.floor(now / 1000),
         valueUsd: positions.reduce((value, position) => value + position.valueUsd, 0),
       };
+      closingTime = current.time;
       while (points.length && points.at(-1)!.time >= current.time) points.pop();
+      if (days) {
+        baselineTime = current.time - days * 86_400;
+        if (points[0] && points[0].time < baselineTime) {
+          const before = points.shift()!;
+          const after = points[0];
+          if (after?.time === before.time + step / 1000) {
+            const progress = (baselineTime - before.time) / (after.time - before.time);
+            points.unshift({
+              time: baselineTime,
+              valueUsd: before.valueUsd + progress * (after.valueUsd - before.valueUsd),
+            });
+          }
+        }
+      }
       points.push(current);
     }
     if (!days) return { points };
     const first = points[0];
     const current = points.at(-1);
     const changeUsd =
-      first?.time === start / 1000 && current && (includeCurrent || last?.time === end / 1000)
+      first?.time === baselineTime && current?.time === closingTime
         ? current.valueUsd - first.valueUsd
         : null;
     return {
