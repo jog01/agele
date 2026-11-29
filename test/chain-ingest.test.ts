@@ -356,6 +356,12 @@ describe("chain ingestion and indexed market data", () => {
     const legacyLaunch = { ...launch(legacy.mint), metadataUri: demoMetadataUri(legacy) };
     const legacyTrade = trade(legacyLaunch, 1);
     await sink.ingest([legacyLaunch, legacyTrade]);
+    const retired = {
+      ...launch("HgTGdc29D5bDMrDvsCLnorxz899VyDj7ZN7FPa6vpump"),
+      signature: "4GL9TCx2FiZee3x2B6KNcahWcV8GS4Byo9u4ebhT4pVtmAShnEv7oxB3YdKxnNKvuS6aeec2Jz9hpNewVbuKxq7t",
+    };
+    mints.push(retired.mint);
+    await sink.ingest([retired, { ...trade(retired, 1), signature: retired.signature, eventIndex: 1 }]);
     const archivedSignatures = new Set(
       demoLaunches().flatMap(({ createSignature, trades }) => [
         createSignature,
@@ -394,8 +400,16 @@ describe("chain ingestion and indexed market data", () => {
     expect(
       await db.$count(chainCandles, and(eq(chainCandles.source, "demo"), eq(chainCandles.mint, legacy.mint))),
     ).toBe(0);
-    const receipts = new Set<string>();
+    const receipts = new Set([retired.signature]);
     try {
+      expect(before?.markets.some(({ mint }) => mint === retired.mint)).toBe(false);
+      expect(await snapshot(retired.mint)).toEqual([]);
+      expect(
+        await db.$count(
+          chainCandles,
+          and(eq(chainCandles.source, "demo"), eq(chainCandles.mint, retired.mint)),
+        ),
+      ).toBe(0);
       const startup = await seed();
       for (const { mint, signature } of startup) {
         mints.push(mint);

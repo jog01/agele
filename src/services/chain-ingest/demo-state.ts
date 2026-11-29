@@ -20,6 +20,21 @@ export type DemoState = {
 
 type DemoStorage = Pick<Db, "execute" | "delete">;
 
+const retiredArchiveTrades = [
+  {
+    mint: "5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump",
+    signature: "3XHm7wNMFiPMaLzMAieiHkAGpdNDQfZsJvbHHEHbgAr5RDxVREvcnGtgm2duie3qgVKYJgKoSaHr56TynDvNT5oH",
+  },
+  {
+    mint: "BPiECaSntw8LVGYimofpNcU5eKrjrSvKz5VY7mr9pump",
+    signature: "3dR81oxgxXkSGNZPLr1AiJqJuihSGzG2dBCya9GvPCydYUaUUTDVt5QbrqwEyRxkqmHfxSogZpSLmejM4PNYyR4o",
+  },
+  {
+    mint: "HgTGdc29D5bDMrDvsCLnorxz899VyDj7ZN7FPa6vpump",
+    signature: "4GL9TCx2FiZee3x2B6KNcahWcV8GS4Byo9u4ebhT4pVtmAShnEv7oxB3YdKxnNKvuS6aeec2Jz9hpNewVbuKxq7t",
+  },
+];
+
 export async function clearDemoMarkets(tx: DemoStorage, mints: string[]) {
   if (!mints.length) return;
   const selectedMints = sql<string>`(select jsonb_array_elements_text(${JSON.stringify(mints)}::jsonb))`;
@@ -40,7 +55,13 @@ async function upgradeDemoLaunches(tx: DemoStorage) {
   const retired = sql`c.source = 'demo'
     and c.mint not in (select jsonb_array_elements_text(${archived}::jsonb))
     and (
-    c.image_url = 'https://api.dicebear.com/9.x/bottts-neutral/png?seed=' || c.mint
+    exists (
+      select 1 from jsonb_to_recordset(${JSON.stringify(retiredArchiveTrades)}::jsonb)
+        as a(mint text, signature text)
+      join chain_trades t on t.source = 'demo' and t.mint = a.mint and t.signature = a.signature
+      where a.mint = c.mint
+    )
+    or c.image_url = 'https://api.dicebear.com/9.x/bottts-neutral/png?seed=' || c.mint
     or (
       right(c.image_url, length('/demo/logos/' || c.mint || '.webp')) = '/demo/logos/' || c.mint || '.webp'
       and (

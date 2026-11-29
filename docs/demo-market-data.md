@@ -73,16 +73,15 @@ order, so an interrupted run can resume partway through a mint. Completed
 histories are kept separately by window and trade cap. Repeat `--archive-mint`
 to reproduce a subset with the same cache.
 
-The checked-in archive contains VEIL, AgenC, MOODANG, RAGEGUY, ALPHA, and
-OFFCHAIN: 876 verified trades in 90,836 compressed bytes. Several bonding
-curves completed too quickly to produce multiple 15-minute candles. On
-startup, three of six launches can have only one 15-minute candle; do not add
-trades or extend the recorded span to pad coverage. CI checks that those
-launches do not become a majority. Run the stricter median-of-three target
-with `DEMO_STRICT_LAUNCH_COVERAGE=1 bun test test/feed-system-rows.test.ts`.
+The checked-in archive contains DOBBY, RAGEGUY, FAHHHH, ALPHA, BP, and
+MOODANG: 582 verified trades in 60,688 compressed bytes. DOBBY, FAHHHH, and
+BP replace VEIL, AgenC, and OFFCHAIN with on-chain trade spans of 4,055,
+5,415, and 7,042 seconds respectively. CI requires a median of at least three
+15-minute candles and at most one single-candle launch at startup. No trades
+are added to extend the recorded span.
 
-On initial startup, demo launches are dated from three minutes to three days
-old on a deterministic, logarithmic spread. Launches and visible trades go
+On initial startup, one demo launch is three minutes old and the others
+are logarithmically spaced from 75 minutes to three days. Launches and visible trades go
 through the same chain ingestion as subsequent events, with recorded time
 offsets, trader, raw amounts and signatures; their USD amounts are quoted
 against the SOL replay at the shifted time. No archive trades after the
@@ -92,6 +91,8 @@ skipping archived mints so their startup history is not erased by the cadence.
 Restarts resume persisted state and ingest archived launches missing from the
 demo database, even when unrelated simulated markets already exist. Startup
 keeps demo markets that already have the archived CreateEvent receipt.
+Startup removes the superseded short archive histories; their mints remain
+in the separate forward simulator roster.
 For current archive mints without that receipt, it replaces any synthetic
 demo trades and candles with the real replay. It leaves live indexed rows
 alone.

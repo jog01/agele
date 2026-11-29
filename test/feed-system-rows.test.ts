@@ -219,7 +219,7 @@ describe("feed system rows", () => {
     expect(gapCount).toBeGreaterThan(0);
   }, 10_000);
 
-  it("does not let single-candle demo launches dominate trending", async () => {
+  it("lists startup launches with a median of at least three 15m candles", async () => {
     const response = await app.request("/v1/tokens/trending?limit=50");
     expect(response.status).toBe(200);
     const { tokens } = z.object({ tokens: z.array(TokenSchema) }).parse(await response.json());
@@ -238,15 +238,12 @@ describe("feed system rows", () => {
         }),
     );
     launchCandles.sort((a, b) => a - b);
-    expect(launchCandles.length).toBeGreaterThan(2);
+    expect(launchCandles).toHaveLength(launches.size);
     const distribution = `startup launch candle counts: ${launchCandles.join(", ")}`;
-    expect(launchCandles.filter((count) => count <= 1).length * 2, distribution).toBeLessThanOrEqual(
-      launchCandles.length,
-    );
+    expect(launchCandles.filter((count) => count <= 1).length, distribution).toBeLessThanOrEqual(1);
     const lower = launchCandles[Math.floor((launchCandles.length - 1) / 2)]!;
     const upper = launchCandles[Math.floor(launchCandles.length / 2)]!;
-    if (Bun.env.DEMO_STRICT_LAUNCH_COVERAGE === "1")
-      expect((lower + upper) / 2, distribution).toBeGreaterThanOrEqual(3);
+    expect((lower + upper) / 2, distribution).toBeGreaterThanOrEqual(3);
   });
 
   it("upgrades every seeded trader to a bundled avatar without changing real users", async () => {
