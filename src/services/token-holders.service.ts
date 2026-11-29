@@ -64,19 +64,24 @@ export class TokenHoldersService {
               isFollowed: followedSet.has(holder.wallet) || social.addresses.some((a) => followedSet.has(a)),
             };
           })
-        : users.map((user, index) => {
-            const social = enrich(user);
-            const amount = Number(user.quantity);
-            return {
-              rank: index + 1,
-              wallet: user.wallet ?? user.addresses[0] ?? "",
-              amount,
-              pctSupply: supply > 0 ? (100 * amount) / supply : 0,
-              valueUsd: social.position?.valueUsd ?? amount * social.price,
-              ...social,
-              isFollowed: social.addresses.some((a) => followedSet.has(a)),
-            };
-          });
+        : users
+            .flatMap((user) => {
+              const social = enrich(user);
+              const amount = social.quantity ?? Number(user.quantity);
+              if (amount <= 0) return [];
+              return [
+                {
+                  wallet: user.wallet ?? user.addresses[0] ?? "",
+                  amount,
+                  pctSupply: supply > 0 ? (100 * amount) / supply : 0,
+                  valueUsd: social.position?.valueUsd ?? amount * social.price,
+                  ...social,
+                  isFollowed: social.addresses.some((a) => followedSet.has(a)),
+                },
+              ];
+            })
+            .sort((a, b) => b.amount - a.amount)
+            .map((row, index) => ({ ...row, rank: index + 1 }));
 
     const holders = rows
       .filter(
@@ -90,8 +95,9 @@ export class TokenHoldersService {
         ({
           addresses: _addresses,
           price: _price,
+          quantity: _quantity,
           ...row
-        }: Holder & { addresses?: string[]; price?: number }) => row,
+        }: Holder & { addresses?: string[]; price?: number; quantity?: number }) => row,
       );
 
     return {
@@ -119,7 +125,14 @@ export class TokenHoldersService {
 
     return (user: TokenHolderUserRow | undefined) => {
       if (!user)
-        return { trader: null, position: null, latestThesis: null, addresses: [] as string[], price: 0 };
+        return {
+          trader: null,
+          position: null,
+          latestThesis: null,
+          addresses: [] as string[],
+          price: 0,
+          quantity: undefined,
+        };
       const episodes = positionEpisodes(byUser.get(user.userId) ?? []);
       const closed = episodes.filter((episode) => episode.closedAt);
       const avgHoldSeconds = closed.length
@@ -131,8 +144,10 @@ export class TokenHoldersService {
       const open = episodes.findLast((episode) => episode.mint === mint && !episode.closedAt);
       const price = prices.get(user.seeded) ?? null;
       let position: Holder["position"] = null;
+      let quantity = episodes.some((episode) => episode.mint === mint) ? 0 : undefined;
       if (open) {
         const {
+          quantity: remainingQuantity,
           investedUsd,
           realizedProceedsUsd,
           remainingCostBasisUsd,
@@ -142,6 +157,7 @@ export class TokenHoldersService {
           pnlUsd,
           pnlPct,
         } = valueEpisode(open, price);
+        quantity = remainingQuantity;
         position = {
           positionId: open.id,
           firstBoughtAt: unix(open.openedAt),
@@ -182,6 +198,7 @@ export class TokenHoldersService {
             : null,
         addresses: user.addresses,
         price: price ?? 0,
+        quantity,
       };
     };
   }

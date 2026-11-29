@@ -1,11 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { getBase58Decoder } from "@solana/kit";
 import { inArray } from "drizzle-orm";
 import { getDb } from "../src/db/client";
+import { decimal } from "../src/lib/decimal";
 import { unauthorized } from "../src/lib/errors";
-import { users } from "../src/models";
+import { positions, trades, users } from "../src/models";
 import { PgFollowRepository } from "../src/repositories/follow.repository";
+import { PgTradeRepository } from "../src/repositories/trade.repository";
 import { TokenHolderListSchema } from "../src/schemas/token-activity";
 import { demoAssetUrl, demoTraderAvatarPath } from "../src/services/demo-assets";
+import { USDC_MINT } from "../src/services/helius-parser";
 import { MockMarketDataProvider } from "../src/services/market-data/mock.provider";
 import type { UserService } from "../src/services/user.service";
 import { FIXED_NOW, socialDemoFixture, testApp } from "./helpers";
@@ -47,6 +51,55 @@ beforeAll(async () => {
 afterAll(fixture.tearDown);
 
 describe("GET /v1/tokens/{mint}/holders scope=traders", () => {
+  it("shows and filters the same replay balance when an earlier buy is indexed after its sell", async () => {
+    const db = getDb();
+    const wallet = getBase58Decoder().decode(crypto.getRandomValues(new Uint8Array(32)));
+    const [user] = await db
+      .insert(users)
+      .values({ walletAddress: wallet, privyDid: `test:${wallet}` })
+      .returning();
+    const writer = new PgTradeRepository(db);
+    try {
+      for (const [side, amount, usd, seconds] of [
+        ["sell", "1", "200", 1],
+        ["buy", "4", "40", 0],
+      ] as const) {
+        await writer.record({
+          userId: user!.id,
+          wallet,
+          mint,
+          side,
+          decimals: 9,
+          symbol: "SOL",
+          name: "Solana",
+          signature: crypto.randomUUID(),
+          timestamp: FIXED_NOW / 1000 + seconds,
+          slot: 100 + seconds,
+          transactionIndex: 0,
+          eventIndex: 0,
+          amount: decimal(amount),
+          usd: decimal(usd),
+          quoteMint: USDC_MINT,
+          quoteAmount: decimal(usd),
+          imageUrl: null,
+        });
+      }
+      const price = (await market.getToken(mint))!.priceUsd;
+      const { body } = await list(`?scope=traders&minValueUsd=${price * 2.9}`);
+      expect(body.holders.find((row) => row.wallet === wallet)).toMatchObject({
+        amount: 3,
+        valueUsd: price * 3,
+        position: { valueUsd: price * 3, realizedProceedsUsd: 200, realizedPnlUsd: 190 },
+      });
+      const { body: above } = await list(`?scope=traders&minValueUsd=${price * 3.1}`);
+      expect(above.holders.some((row) => row.wallet === wallet)).toBe(false);
+    } finally {
+      await db.delete(trades).where(inArray(trades.userId, [user!.id]));
+      await db.delete(positions).where(inArray(positions.userId, [user!.id]));
+      await db.delete(users).where(inArray(users.id, [user!.id]));
+    }
+  });
+
   it("lists seeded traders with open positions, theses and trader metadata", async () => {
     const { response, body } = await list("?scope=traders");
     expect(response.headers.get("X-Data-Source")).toBe("indexed");

@@ -3563,6 +3563,18 @@
                       "type": "integer",
                       "minimum": 0
                     },
+                    "slot": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "transactionIndex": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "eventIndex": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
                     "feePayer": {
                       "type": "string"
                     },
