@@ -11,6 +11,12 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Privy access token"
+      },
+      "demoNotificationViewer": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Agele-Demo-Viewer",
+        "description": "Set to 1 for read-only access to the fixed seeded inbox and unread count in demo mode (demo chain and indexed market provider). Production also requires DEMO_KEYLESS_NOTIFICATIONS=true. A supplied bearer takes precedence. Ignored in live mode."
       }
     },
     "schemas": {
@@ -5110,9 +5116,12 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "demoNotificationViewer": []
           }
         ],
-        "description": "Newest notifications first, including seeded data for the signed-in user in demo mode.",
+        "description": "Newest notifications first, including seeded data for demo viewers and signed-in demo users.",
         "parameters": [
           {
             "schema": {
@@ -5157,7 +5166,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token",
+            "description": "Missing or invalid bearer token, or no valid demo viewer header in demo mode",
             "content": {
               "application/json": {
                 "schema": {
@@ -5187,6 +5196,9 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "demoNotificationViewer": []
           }
         ],
         "responses": {
@@ -5201,7 +5213,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token",
+            "description": "Missing or invalid bearer token, or no valid demo viewer header in demo mode",
             "content": {
               "application/json": {
                 "schema": {
@@ -5267,7 +5279,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token",
+            "description": "Missing or invalid bearer token",
             "content": {
               "application/json": {
                 "schema": {
@@ -5321,7 +5333,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token",
+            "description": "Missing or invalid bearer token",
             "content": {
               "application/json": {
                 "schema": {
@@ -5365,7 +5377,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token",
+            "description": "Missing or invalid bearer token",
             "content": {
               "application/json": {
                 "schema": {
@@ -5427,7 +5439,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token",
+            "description": "Missing or invalid bearer token",
             "content": {
               "application/json": {
                 "schema": {

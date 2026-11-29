@@ -8,6 +8,7 @@ import { env } from "./config/env";
 import type { Container } from "./container";
 import { v1 } from "./controllers";
 import { healthController } from "./controllers/health.controller";
+import { demoNotificationViewerHeader } from "./controllers/notifications.controller";
 import { withContainer } from "./middlewares/container";
 import { errorHandler, notFoundHandler } from "./middlewares/error-handler";
 import { requestLogger } from "./middlewares/request-logger";
@@ -45,6 +46,13 @@ export function createApp(container: Container) {
     type: "http",
     scheme: "bearer",
     description: "Privy access token",
+  });
+  app.openAPIRegistry.registerComponent("securitySchemes", "demoNotificationViewer", {
+    type: "apiKey",
+    in: "header",
+    name: demoNotificationViewerHeader,
+    description:
+      "Set to 1 for read-only access to the fixed seeded inbox and unread count in demo mode (demo chain and indexed market provider). Production also requires DEMO_KEYLESS_NOTIFICATIONS=true. A supplied bearer takes precedence. Ignored in live mode.",
   });
   app.doc31("/openapi.json", {
     openapi: "3.1.0",

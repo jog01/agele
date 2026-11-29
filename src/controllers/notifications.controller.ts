@@ -1,7 +1,9 @@
-import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import { createRoute, OpenAPIHono, type RouteConfig, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
-import { env } from "../config/env";
+import { createMiddleware } from "hono/factory";
+import { env, isDemoMode } from "../config/env";
 import { requireAuth } from "../middlewares/auth";
+import { DEMO_INBOX_USER_ID } from "../repositories/notification.repository";
 import { errorResponse } from "../schemas/common";
 import {
   AlertSettingsSchema,
@@ -12,14 +14,37 @@ import {
 import type { AppEnv } from "../types";
 
 const prefix = "/me/notifications";
+export const demoNotificationViewerHeader = "X-Agele-Demo-Viewer";
+const notificationAuth = createMiddleware<AppEnv>(async (c, next) => {
+  if (
+    c.req.header("authorization") === undefined &&
+    isDemoMode() &&
+    (env.NODE_ENV !== "production" || env.DEMO_KEYLESS_NOTIFICATIONS) &&
+    c.req.header(demoNotificationViewerHeader) === "1"
+  ) {
+    await next();
+  } else {
+    await requireAuth(c, next);
+  }
+});
+const security: RouteConfig["security"] = [{ bearerAuth: [] }, { demoNotificationViewer: [] }];
 const auth = {
   tags: ["notifications"],
   security: [{ bearerAuth: [] }],
   middleware: [requireAuth] as [typeof requireAuth],
 };
+const readAuth = {
+  ...auth,
+  security,
+  middleware: [notificationAuth] as [typeof notificationAuth],
+};
 const errors = {
-  401: errorResponse("Missing or invalid token"),
+  401: errorResponse("Missing or invalid bearer token"),
   503: errorResponse("Authentication is not configured"),
+};
+const readErrors = {
+  ...errors,
+  401: errorResponse("Missing or invalid bearer token, or no valid demo viewer header in demo mode"),
 };
 const unread = {
   200: {
@@ -34,22 +59,22 @@ const settings = {
 };
 
 const inbox = createRoute({
-  ...auth,
+  ...readAuth,
   method: "get",
   path: prefix,
-  description: "Newest notifications first, including seeded data for the signed-in user in demo mode.",
+  description: "Newest notifications first, including seeded data for demo viewers and signed-in demo users.",
   request: { query: NotificationQuery },
   responses: {
     200: { content: { "application/json": { schema: NotificationPageSchema } }, description: "Inbox page" },
     400: errorResponse("Invalid limit or cursor"),
-    ...errors,
+    ...readErrors,
   },
 });
 const getUnreadCount = createRoute({
-  ...auth,
+  ...readAuth,
   method: "get",
   path: `${prefix}/unread-count`,
-  responses: unread,
+  responses: { ...unread, ...readErrors },
 });
 const markRead = createRoute({
   ...auth,
@@ -82,34 +107,35 @@ const putSettings = createRoute({
 
 async function inboxUser(c: Context<AppEnv>) {
   const { notifications, users } = c.get("container");
-  const user = await users.ensureUser(c.get("auth"));
+  const claims = c.get("auth");
+  const userId = claims ? (await users.ensureUser(claims)).id : DEMO_INBOX_USER_ID;
   c.header("Cache-Control", "private, no-store");
-  return { notifications, user, demo: env.CHAIN_SOURCE === "demo" && env.MARKET_DATA_PROVIDER === "indexed" };
+  return { notifications, userId, demo: isDemoMode(), demoOnly: !claims };
 }
 
 export const notificationsController = new OpenAPIHono<AppEnv>()
   .openapi(inbox, async (c) => {
-    const { notifications, user, demo } = await inboxUser(c);
+    const { notifications, userId, demo, demoOnly } = await inboxUser(c);
     const { limit, cursor } = c.req.valid("query");
-    return c.json(await notifications.list(user.id, demo ? "demo" : "indexed", limit, cursor), 200);
+    return c.json(await notifications.list(userId, demo ? "demo" : "indexed", limit, cursor, demoOnly), 200);
   })
   .openapi(getUnreadCount, async (c) => {
-    const { notifications, user, demo } = await inboxUser(c);
-    return c.json(await notifications.unreadCount(user.id, demo), 200);
+    const { notifications, userId, demo, demoOnly } = await inboxUser(c);
+    return c.json(await notifications.unreadCount(userId, demo, demoOnly), 200);
   })
   .openapi(markRead, async (c) => {
-    const { notifications, user, demo } = await inboxUser(c);
-    return c.json(await notifications.markRead(user.id, demo, c.req.valid("param").id), 200);
+    const { notifications, userId, demo } = await inboxUser(c);
+    return c.json(await notifications.markRead(userId, demo, c.req.valid("param").id), 200);
   })
   .openapi(markAllRead, async (c) => {
-    const { notifications, user, demo } = await inboxUser(c);
-    return c.json(await notifications.markRead(user.id, demo), 200);
+    const { notifications, userId, demo } = await inboxUser(c);
+    return c.json(await notifications.markRead(userId, demo), 200);
   })
   .openapi(getSettings, async (c) => {
-    const { notifications, user } = await inboxUser(c);
-    return c.json(await notifications.settings(user.id), 200);
+    const { notifications, userId } = await inboxUser(c);
+    return c.json(await notifications.settings(userId), 200);
   })
   .openapi(putSettings, async (c) => {
-    const { notifications, user } = await inboxUser(c);
-    return c.json(await notifications.saveSettings(user.id, c.req.valid("json")), 200);
+    const { notifications, userId } = await inboxUser(c);
+    return c.json(await notifications.saveSettings(userId, c.req.valid("json")), 200);
   });

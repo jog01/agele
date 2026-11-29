@@ -1,5 +1,5 @@
 import { createApp } from "../app";
-import { env } from "../config/env";
+import { env, isDemoMode } from "../config/env";
 import { createContainer } from "../container";
 import { closeDb, getDb } from "../db/client";
 import { guardLiveStartup } from "../db/live-data-guard";
@@ -14,7 +14,7 @@ await guardLiveStartup();
 initTelemetry();
 const container = createContainer();
 await container.feeSponsor.ready?.();
-const demoSocial = env.CHAIN_SOURCE === "demo" && env.MARKET_DATA_PROVIDER === "indexed";
+const demoSocial = isDemoMode();
 if (demoSocial) {
   await seedSocialDemo(getDb());
   await seedDemoActivity(getDb());

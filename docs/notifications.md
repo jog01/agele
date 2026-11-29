@@ -11,7 +11,11 @@
 | GET | `/v1/me/notifications/settings` | Get the signed-in account's `{traderActivity, sound}` settings. Defaults are `true` and `false`, respectively. |
 | PUT | `/v1/me/notifications/settings` | Replace both boolean settings and notify the account's connected devices. |
 
-Every route requires a valid Privy bearer token. The API matches the signed-in DID to its account; it never accepts a client-supplied recipient. With the demo chain source and indexed market provider, a signed-in account receives its own copy of the Postgres seed (`source: "demo"`) so read state stays private. Demo mode needs sign-in for this feature; it removes the need for live market and chain keys, not the need for authentication.
+These routes normally require a valid Privy bearer token. The API matches the signed-in DID to its account; it never accepts a client-supplied recipient. With the demo chain source and indexed market provider, a signed-in account receives its own copy of the Postgres seed (`source: "demo"`).
+
+In that demo configuration, frontend `socialHeaders()` can send `X-Agele-Demo-Viewer: 1` without an `Authorization` header for `GET /v1/me/notifications` and `GET /v1/me/notifications/unread-count`. This selects the fixed seeded viewer and only reads demo notification rows. Production additionally requires `DEMO_KEYLESS_NOTIFICATIONS=true`. Mark-read and settings routes require a bearer; keep keyless read state in the browser. A supplied bearer takes precedence and must validate even if the demo header is present. Live mode ignores the header: requests without a bearer receive `401`. Other routes, including `/v1/me` and the private WebSocket topic, do not accept this header as authentication.
+
+Configure both `YELLOWSTONE_GRPC_URL` and `YELLOWSTONE_GRPC_TOKEN` to use Yellowstone, or leave both unset. Startup rejects a partial configuration.
 
 Each item includes `id`, `kind`, `createdAt`, nullable `readAt`, `actors` (up to three), `actorCount`, and a kind-specific `target`. A group stays unread as long as any event in it is unread.
 
@@ -35,6 +39,8 @@ flowchart LR
 ```
 
 ## Realtime
+
+The keyless demo viewer uses HTTP only. Use the authenticated flow below for realtime delivery.
 
 1. Call `GET /v1/me` to establish the account. Use `walletAddress` or, if absent, the linked Solana address (primary first, then address order).
 2. On `/ws`, send `{"op":"authenticate","token":"<Privy access token>"}`. Wait for `{"type":"authenticated"}`, then subscribe with `{"op":"subscribe","topic":"user:<wallet>:notifications"}`. The gateway only authorizes the account's own topic.

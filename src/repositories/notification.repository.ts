@@ -31,12 +31,13 @@ export const routableWallet = sql<string | null>`coalesce(u.wallet_address, (
   order by w.is_primary desc, w.address limit 1
 ))`;
 
-const belongsTo = (userId: string, demo: boolean) => sql`recipient_id = ${userId} and (${demo} or not demo)`;
+const belongsTo = (userId: string, demo: boolean, demoOnly: boolean) =>
+  sql`recipient_id = ${userId} and (${demo} or not demo) and (not ${demoOnly} or demo)`;
 
-async function unreadCount(db: Pick<Db, "execute">, userId: string, demo: boolean) {
+async function unreadCount(db: Pick<Db, "execute">, userId: string, demo: boolean, demoOnly: boolean) {
   const [row] = await db.execute<{ unreadCount: number }>(sql`
     select count(distinct coalesce(group_key, id::text))::int as "unreadCount"
-    from notifications where ${belongsTo(userId, demo)} and read_at is null
+    from notifications where ${belongsTo(userId, demo, demoOnly)} and read_at is null
   `);
   return row!;
 }
@@ -44,11 +45,11 @@ async function unreadCount(db: Pick<Db, "execute">, userId: string, demo: boolea
 export class PgNotificationRepository {
   constructor(private readonly db: Db) {}
 
-  async list(recipientId: string, demo: boolean, limit: number, cursor?: FeedCursor) {
+  async list(recipientId: string, demo: boolean, limit: number, cursor?: FeedCursor, demoOnly = false) {
     return this.db.execute<PageRow>(sql`
       with events as (
         select *, coalesce(group_key, id::text) as item_key
-        from notifications where ${belongsTo(recipientId, demo)}
+        from notifications where ${belongsTo(recipientId, demo, demoOnly)}
       ), grouped as (
         select *, row_number() over w as newest, count(actor_id) over (partition by item_key)::int as actor_count,
           case when bool_and(read_at is not null) over (partition by item_key)
@@ -86,13 +87,13 @@ export class PgNotificationRepository {
     `);
   }
 
-  unreadCount(userId: string, demo: boolean) {
-    return unreadCount(this.db, userId, demo);
+  unreadCount(userId: string, demo: boolean, demoOnly = false) {
+    return unreadCount(this.db, userId, demo, demoOnly);
   }
 
   markRead(userId: string, demo: boolean, itemId?: string) {
     return this.db.transaction(async (tx) => {
-      const match = sql`${belongsTo(userId, demo)}
+      const match = sql`${belongsTo(userId, demo, false)}
         ${itemId ? sql`and coalesce(group_key, id::text) = ${itemId}` : sql.empty()}`;
       const updated = await tx.execute(sql`
         update notifications set read_at = now() where ${match} and read_at is null
@@ -105,7 +106,10 @@ export class PgNotificationRepository {
         select 1 from notifications where ${match} limit 1
       `)
         ).length > 0;
-      return { result: found ? await unreadCount(tx, userId, demo) : undefined, changed: updated.count > 0 };
+      return {
+        result: found ? await unreadCount(tx, userId, demo, false) : undefined,
+        changed: updated.count > 0,
+      };
     });
   }
 
