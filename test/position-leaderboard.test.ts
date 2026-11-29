@@ -232,11 +232,11 @@ describe("PositionLeaderboardService", () => {
   }
   const query: PositionsLeaderboardFilter = { window: "all", limit: 25 };
 
-  it("resolves legacy ties against the existing balance before ranking closed positions", async () => {
+  it("keeps recorded exits before reentries and defers sells recorded before their opening buy", async () => {
     const at = FIXED_NOW - HOUR;
     const opening = trade("reentry", "buy", 100, at - HOUR);
-    const exit = { ...trade("reentry", "sell", 150, at), fillSequence: 2n };
-    const reentry = { ...trade("reentry", "buy", 200, at), fillSequence: 1n };
+    const exit = { ...trade("reentry", "sell", 150, at), fillSequence: 1n };
+    const reentry = { ...trade("reentry", "buy", 200, at), fillSequence: 2n };
     const newBuy = { ...trade("round-trip", "buy", 60, at), fillSequence: 4n };
     const newSell = { ...trade("round-trip", "sell", 80, at), fillSequence: 3n };
     const fills = [reentry, newSell, opening, newBuy, exit];
@@ -255,6 +255,24 @@ describe("PositionLeaderboardService", () => {
       [opening.id, 50],
       [newBuy.id, 20],
     ]);
+  });
+
+  it("keeps a covered partial sale after its preceding top-up at the same time", async () => {
+    const at = FIXED_NOW - HOUR;
+    const opening = trade("top-up", "buy", 100, at - HOUR);
+    const topUp = { ...trade("top-up", "buy", 200, at), fillSequence: 1n };
+    const sell = { ...trade("top-up", "sell", 180, at), fillSequence: 2n };
+    const fills = [sell, opening, topUp];
+    const episodes = positionEpisodes(fills);
+    expect(episodes).toHaveLength(1);
+    expect(episodes[0]!.fills.map(({ id }) => id)).toEqual([opening.id, topUp.id, sell.id]);
+    expect(episodes[0]!.closedAt).toBeNull();
+    expect(valueEpisode(episodes[0]!, 30)).toMatchObject({
+      quantity: 10,
+      remainingCostBasisUsd: 150,
+      realizedPnlUsd: 30,
+    });
+    expect((await setup(fills).service.leaderboard(query)).entries).toEqual([]);
   });
 
   it("ranks only closed positions by realized PnL", async () => {

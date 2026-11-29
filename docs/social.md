@@ -197,6 +197,13 @@ flowchart TD
   data. The `/transactions` subroute returns newest-first fills with
   `page`, `limit`, and inclusive `minSizeUsd`; the total investment is
   independent of the filter.
+  Position replay, trader holder balances, and the closed-positions
+  leaderboard use the same fill ordering. When fills have the same execution
+  time and no chain ordering metadata, replay follows the persisted fill
+  sequence (then fill ID). The only exception is a sell larger than the
+  running token balance: it is deferred until after the other fills at that
+  timestamp. Deferred sells retain their relative order. This fallback does
+  not infer the true on-chain order.
 - The profile includes joined date, trade count,
   average hold across closed positions and, for signed-in viewers, mutual
   followers (people the viewer follows who follow this trader). The

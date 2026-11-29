@@ -91,11 +91,12 @@ export function positionEpisodes(trades: Trade[]) {
   function applyUnorderedGroup() {
     const deferredSells: Trade[] = [];
     for (const trade of tied) {
-      if (trade.side !== "sell") continue;
-      if (decimal(trade.tokenAmount) <= (open.get(trade.mint)?.quantity ?? 0n)) applyFill(trade);
-      else deferredSells.push(trade);
+      if (trade.side === "sell" && decimal(trade.tokenAmount) > (open.get(trade.mint)?.quantity ?? 0n)) {
+        deferredSells.push(trade);
+      } else {
+        applyFill(trade);
+      }
     }
-    for (const trade of tied) if (trade.side === "buy") applyFill(trade);
     for (const trade of deferredSells) applyFill(trade);
     tied = [];
   }
