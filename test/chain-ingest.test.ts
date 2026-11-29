@@ -121,6 +121,21 @@ afterAll(async () => {
 });
 
 describe("chain ingestion and indexed market data", () => {
+  it("lists persisted seeded owners rather than generated wallets for recorded SOL", async () => {
+    const fixture = socialDemoFixture();
+    await fixture.setUp();
+    try {
+      const market = createMarketDataProvider();
+      const [northstar] = await db.select().from(users).where(eq(users.handle, "northstar"));
+      const result = await market.getHolders(SOL, 20);
+      expect(result.holders.map(({ wallet }) => wallet)).toContain(northstar!.walletAddress!);
+      const seeded = await db.select({ wallet: users.walletAddress }).from(users).where(eq(users.demo, true));
+      expect(result.holders.every(({ wallet }) => seeded.some((user) => user.wallet === wallet))).toBe(true);
+    } finally {
+      await fixture.tearDown();
+    }
+  });
+
   it("returns an empty demo SOL trade page when the recorded provider has no trades", async () => {
     class EmptyTradesProvider extends MockMarketDataProvider {
       override async getRecentTrades() {
