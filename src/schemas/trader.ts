@@ -86,6 +86,8 @@ export const TraderPositionSchema = z
     priceUsd: z.number(),
     priceSinceFirstBuyPct: z.number().nullable(),
     valueUsd: z.number(),
+    remainingCostBasisUsd: z.number().describe("Cost basis of the remaining position"),
+    realizedProceedsUsd: z.number().describe("Sale proceeds attributed to this position"),
     realizedPnlUsd: z.number(),
     unrealizedPnlUsd: z.number(),
     fills: z.array(PositionFillSchema),

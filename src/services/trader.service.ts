@@ -9,14 +9,18 @@ import type { LeaderboardService } from "./leaderboard.service";
 import type { MarketDataProvider } from "./market-data";
 import { optionalQuote, type PositionQuote } from "./market-data/position-quotes";
 import type { PortfolioService } from "./portfolio.service";
-import { type PositionEpisode, positionEpisodes, weightedCap } from "./position-episodes";
+import { type PositionEpisode, positionEpisodes, valueEpisode, weightedCap } from "./position-episodes";
 import { decodeCursor, encodeCursor } from "./social/cursor";
 
 const unix = (date: Date) => Math.floor(date.getTime() / 1000);
 const number = (value: bigint) => Number(formatDecimal(value));
 const invested = (episode: PositionEpisode) => number(episode.invested);
 const percent = (pnl: number, basis: number) => (basis > 0 ? (100 * pnl) / basis : 0);
-const transaction = (fill: Trade, token: { symbol: string; imageUrl: string | null }) => ({
+const transaction = (
+  episode: PositionEpisode,
+  fill: Trade,
+  token: { symbol: string; imageUrl: string | null },
+) => ({
   id: fill.id,
   signature: fill.signature,
   mint: fill.mint,
@@ -26,7 +30,7 @@ const transaction = (fill: Trade, token: { symbol: string; imageUrl: string | nu
   tokenAmount: Number(fill.tokenAmount),
   priceUsd: Number(fill.priceUsd),
   valueUsd: Number(fill.quoteAmountUsd),
-  realizedPnlUsd: fill.side === "sell" && fill.realizedPnlUsd !== null ? Number(fill.realizedPnlUsd) : null,
+  realizedPnlUsd: fill.side === "sell" ? number(episode.realizedByFill.get(fill.id) ?? 0n) : null,
   time: unix(fill.executedAt),
   marketCapUsd: fill.marketCapUsd === null ? null : Number(fill.marketCapUsd),
 });
@@ -150,16 +154,12 @@ export class TraderService {
   async position(wallet: string, mint: string, positionId?: string) {
     const { user, episode, token } = await this.resolvePosition(wallet, mint, positionId);
     const market = episode.closedAt ? null : await optionalQuote(() => this.positionQuote(mint, user.demo));
-    const remaining = number(episode.quantity);
     const entry = number(divide(episode.invested, episode.bought));
-    const avgCost = episode.quantity ? number(divide(episode.costBasis, episode.quantity)) : entry;
     const lastFill = episode.fills.at(-1)!;
     const marketPrice = market?.priceUsd && market.priceUsd > 0 ? market.priceUsd : null;
     const availablePrice = episode.closedAt ? Number(lastFill.priceUsd) : marketPrice;
-    const price = availablePrice ?? avgCost;
+    const valuation = valueEpisode(episode, availablePrice);
     const firstBuyPrice = Number(episode.fills[0]!.priceUsd);
-    const realizedPnlUsd = number(episode.realizedPnl);
-    const unrealizedPnlUsd = availablePrice === null ? 0 : remaining * price - number(episode.costBasis);
     return {
       source: user.demo ? "demo" : "indexed",
       position: {
@@ -170,20 +170,22 @@ export class TraderService {
         imageUrl: token.imageUrl,
         openedAt: unix(episode.openedAt),
         closedAt: episode.closedAt ? unix(episode.closedAt) : null,
-        quantity: remaining,
+        quantity: valuation.quantity,
         avgEntryUsd: entry,
         avgEntryMarketCapUsd: weightedCap(episode.fills, "buy"),
         avgExitMarketCapUsd: weightedCap(episode.fills, "sell"),
-        totalInvestedUsd: invested(episode),
-        pnlPct: percent(realizedPnlUsd + unrealizedPnlUsd, invested(episode)),
-        avgCostUsd: avgCost,
-        priceUsd: price,
+        totalInvestedUsd: valuation.investedUsd,
+        pnlPct: valuation.pnlPct,
+        avgCostUsd: valuation.avgCostUsd,
+        priceUsd: valuation.priceUsd,
         priceSinceFirstBuyPct:
           firstBuyPrice > 0 && availablePrice !== null ? (availablePrice / firstBuyPrice - 1) * 100 : null,
-        valueUsd: remaining * price,
-        realizedPnlUsd,
-        unrealizedPnlUsd,
-        fills: episode.fills.map((fill) => transaction(fill, token)),
+        valueUsd: valuation.valueUsd,
+        remainingCostBasisUsd: valuation.remainingCostBasisUsd,
+        realizedProceedsUsd: valuation.realizedProceedsUsd,
+        realizedPnlUsd: valuation.realizedPnlUsd,
+        unrealizedPnlUsd: valuation.unrealizedPnlUsd,
+        fills: episode.fills.map((fill) => transaction(episode, fill, token)),
       },
     };
   }
@@ -213,7 +215,7 @@ export class TraderService {
         total: matching.length,
         totalInvestedUsd: invested(episode),
         nextPage: start + limit < matching.length ? page + 1 : null,
-        transactions: matching.slice(start, start + limit).map((fill) => transaction(fill, token)),
+        transactions: matching.slice(start, start + limit).map((fill) => transaction(episode, fill, token)),
       },
     };
   }

@@ -7,21 +7,24 @@ import { seedSocialDemo } from "../src/db/seed-social";
 import { chainCandles, chainEvents, chainTokens, chainTrades, users } from "../src/models";
 import { PgSocialRepository } from "../src/repositories/social.repository";
 import { type FeedItemDto, FeedSchema } from "../src/schemas/social";
-import { CandleSchema, TokenSchema } from "../src/schemas/token";
+import { type CandleDto, CandleSchema, TokenSchema } from "../src/schemas/token";
 import { TokenHolderListSchema } from "../src/schemas/token-activity";
+import { TraderPositionSchema } from "../src/schemas/trader";
 import { recordedLaunch } from "../src/services/chain-ingest/demo-metadata";
 import type { ChainEvent } from "../src/services/chain-ingest/events";
 import { IngestService } from "../src/services/chain-ingest/service";
 import { DemoChainSimulator, DemoSolUsdPrice, demoChainFacts } from "../src/services/chain-ingest/simulator";
 import { demoAssetUrl, demoTraderAvatarPath, demoTraderAvatars } from "../src/services/demo-assets";
 import { createMarketDataProvider } from "../src/services/market-data";
+import { MockMarketDataProvider } from "../src/services/market-data/mock.provider";
+import { INTERVAL_SECONDS } from "../src/services/market-data/provider";
 import { decodeCursor } from "../src/services/social/cursor";
 import { TokenService } from "../src/services/token.service";
 import { socialDemoFixture, testApp } from "./helpers";
 
 const db = getDb();
 const fixture = socialDemoFixture();
-const start = Date.now() - 20 * 60 * 1000;
+const start = Math.floor((Date.now() - 20 * 60_000) / 900_000) * 900_000;
 const ingested: ChainEvent[] = [];
 const market = createMarketDataProvider();
 const app = testApp({ market, tokens: new TokenService(market) });
@@ -49,12 +52,12 @@ beforeAll(async () => {
   await fixture.setUp();
   const sink = new IngestService(db, { publish() {} }, new DemoSolUsdPrice(), demoChainFacts, () => start);
   const stop = new AbortController();
-  await new DemoChainSimulator({ seed: 4004, now: () => start, historyHours: 2 }).run(
+  await new DemoChainSimulator({ now: () => start }).run(
     {
       ingest: async (events) => {
         ingested.push(...events);
         await sink.ingest(events);
-        if (events.some((event) => (event.blockTime ?? 0) >= Math.floor(start / 1000))) stop.abort();
+        stop.abort();
       },
     },
     stop.signal,
@@ -78,6 +81,174 @@ afterAll(async () => {
 });
 
 describe("feed system rows", () => {
+  it("reconciles every seeded holder against the same episode and its sale fills", async () => {
+    let checked = 0;
+    let withSales = 0;
+    for (const mint of MockMarketDataProvider.mints) {
+      const res = await app.request(`/v1/tokens/${mint}/holders?scope=traders&limit=50`);
+      expect(res.status).toBe(200);
+      const { holders } = TokenHolderListSchema.parse(await res.json());
+      for (const { trader, position, amount, valueUsd } of holders) {
+        expect(trader?.source).toBe("demo");
+        expect(position).not.toBeNull();
+        const {
+          positionId,
+          investedUsd,
+          realizedProceedsUsd,
+          remainingCostBasisUsd,
+          realizedPnlUsd,
+          unrealizedPnlUsd,
+          pnlUsd,
+          pnlPct,
+        } = position!;
+        const response = await app.request(
+          `/v1/traders/${trader!.wallet}/positions/${mint}?positionId=${positionId}`,
+        );
+        expect(response.status).toBe(200);
+        const replay = TraderPositionSchema.parse(await response.json());
+        const invested = replay.fills.filter((f) => f.side === "buy").reduce((sum, f) => sum + f.valueUsd, 0);
+        const proceeds = replay.fills
+          .filter((f) => f.side === "sell")
+          .reduce((sum, f) => sum + f.valueUsd, 0);
+        expect(investedUsd).toBeCloseTo(invested, 6);
+        expect(realizedProceedsUsd).toBeCloseTo(proceeds, 6);
+        expect(valueUsd).toBeCloseTo(replay.valueUsd, 2);
+        expect(position!.valueUsd).toBe(valueUsd);
+        expect(amount).toBeCloseTo(replay.quantity, 8);
+        expect(realizedPnlUsd).toBeCloseTo(proceeds - (invested - remainingCostBasisUsd), 6);
+        expect(unrealizedPnlUsd).toBeCloseTo(valueUsd - remainingCostBasisUsd, 6);
+        expect(pnlUsd).toBeCloseTo(valueUsd + proceeds - invested, 6);
+        expect(pnlPct).toBeCloseTo((pnlUsd / investedUsd) * 100, 6);
+        checked++;
+        if (proceeds > 0) withSales++;
+      }
+    }
+    expect(checked).toBeGreaterThanOrEqual(12);
+    expect(withSales).toBeGreaterThan(0);
+  });
+
+  it("separates SOL market holders from Agele-tracked positions and measures coverage against supply", async () => {
+    const mint = MockMarketDataProvider.mints[0]!;
+    const sol = await app.request(`/v1/tokens/${mint}`);
+    const token = TokenSchema.parse(await sol.json());
+    expect(token.holders).toBeGreaterThan(1_000_000);
+    for (const scope of ["all", "traders"]) {
+      const url = `/v1/tokens/${mint}/holders?scope=${scope}`;
+      const res = await app.request(url);
+      expect(res.status).toBe(200);
+      const { totalHolders, trackedHolders, top10Pct, holders } = TokenHolderListSchema.parse(
+        await res.json(),
+      );
+      expect(totalHolders).toBe(token.holders);
+      expect(trackedHolders).toBe(holders.length);
+      expect(trackedHolders).toBeGreaterThan(0);
+      const supply = token.marketCapUsd / token.priceUsd;
+      expect(top10Pct).toBeCloseTo(
+        holders.slice(0, 10).reduce((sum, row) => sum + (100 * row.amount) / supply, 0),
+        10,
+      );
+      const limited = await app.request(url + "&limit=1");
+      expect(TokenHolderListSchema.parse(await limited.json())).toMatchObject({
+        totalHolders,
+        trackedHolders,
+        top10Pct,
+      });
+    }
+  });
+
+  it("serves full candle snapshots for every demo market at every chart interval", async () => {
+    const response = await app.request("/v1/tokens/trending?limit=50");
+    expect(response.status).toBe(200);
+    const { tokens } = z.object({ tokens: z.array(TokenSchema) }).parse(await response.json());
+    const mints = tokens.map(({ mint }) => mint);
+    const recorded = new Set(MockMarketDataProvider.mints);
+    expect(mints).toEqual(expect.arrayContaining([...recorded]));
+    expect(new Set(mints).size).toBe(mints.length);
+    expect(tokens.map(({ volume24hUsd }) => volume24hUsd)).toEqual(
+      tokens.map(({ volume24hUsd }) => volume24hUsd).sort((a, b) => b - a),
+    );
+    const minuteBars = await db
+      .select()
+      .from(chainCandles)
+      .where(and(eq(chainCandles.source, "demo"), inArray(chainCandles.mint, mints)));
+    let gapCount = 0;
+    for (const { mint } of tokens) {
+      const minutes = minuteBars.filter((bar) => bar.mint === mint).sort((a, b) => a.time - b.time);
+      for (const [interval, step] of Object.entries(INTERVAL_SECONDS)) {
+        const response = await app.request(`/v1/tokens/${mint}/candles?interval=${interval}&limit=300`);
+        expect(response.status).toBe(200);
+        const { candles } = z.object({ candles: z.array(CandleSchema) }).parse(await response.json());
+        if (recorded.has(mint)) {
+          expect(candles).toHaveLength(Math.min(300, Math.floor((30 * 86_400) / step)));
+        } else {
+          const observed = new Map<number, CandleDto>();
+          for (const { time, open, high, low, close, volume } of minutes) {
+            const bucket = Math.floor(time / step) * step;
+            const previous = observed.get(bucket);
+            observed.set(bucket, {
+              time: bucket,
+              open: previous?.open ?? open,
+              high: Math.max(previous?.high ?? high, high),
+              low: Math.min(previous?.low ?? low, low),
+              close,
+              volume: (previous?.volume ?? 0) + volume,
+            });
+          }
+          if (!minutes.length) {
+            expect(candles).toHaveLength(0);
+            continue;
+          }
+          const first = Math.floor(minutes[0]!.time / step) * step;
+          const last = Math.floor(minutes.at(-1)!.time / step) * step;
+          expect(candles).toHaveLength(Math.min(300, 1 + (last - first) / step));
+          expect(candles.at(-1)?.time).toBe(last);
+          for (const [index, candle] of candles.entries()) {
+            const trade = observed.get(candle.time);
+            if (trade) {
+              expect(candle).toMatchObject({ ...trade, volume: expect.closeTo(trade.volume, 8) });
+            } else if (index) {
+              gapCount++;
+              const close = candles[index - 1]!.close;
+              expect(candle).toMatchObject({ open: close, high: close, low: close, close, volume: 0 });
+            }
+          }
+        }
+        expect(candles.slice(1).every(({ time }, index) => time - candles[index]!.time === step)).toBe(true);
+      }
+    }
+    expect(gapCount).toBeGreaterThan(0);
+  }, 10_000);
+
+  it("does not let single-candle demo launches dominate trending", async () => {
+    const response = await app.request("/v1/tokens/trending?limit=50");
+    expect(response.status).toBe(200);
+    const { tokens } = z.object({ tokens: z.array(TokenSchema) }).parse(await response.json());
+    const launches = new Set(
+      ingested.filter((event) => event.kind === "TokenLaunched").map(({ mint }) => mint),
+    );
+    if (MockMarketDataProvider.mints.length + launches.size <= 50)
+      expect(tokens.map(({ mint }) => mint)).toEqual(expect.arrayContaining([...launches]));
+    const launchCandles = await Promise.all(
+      tokens
+        .filter(({ mint }) => launches.has(mint))
+        .map(async ({ mint }) => {
+          const response = await app.request(`/v1/tokens/${mint}/candles?interval=15m&limit=300`);
+          expect(response.status).toBe(200);
+          return z.object({ candles: z.array(CandleSchema) }).parse(await response.json()).candles.length;
+        }),
+    );
+    launchCandles.sort((a, b) => a - b);
+    expect(launchCandles.length).toBeGreaterThan(2);
+    const distribution = `startup launch candle counts: ${launchCandles.join(", ")}`;
+    expect(launchCandles.filter((count) => count <= 1).length * 2, distribution).toBeLessThanOrEqual(
+      launchCandles.length,
+    );
+    const lower = launchCandles[Math.floor((launchCandles.length - 1) / 2)]!;
+    const upper = launchCandles[Math.floor(launchCandles.length / 2)]!;
+    if (Bun.env.DEMO_STRICT_LAUNCH_COVERAGE === "1")
+      expect((lower + upper) / 2, distribution).toBeGreaterThanOrEqual(3);
+  });
+
   it("upgrades every seeded trader to a bundled avatar without changing real users", async () => {
     const seeded = and(eq(users.demo, true), like(users.privyDid, "demo:agele:%"));
     const legacy = "https://api.dicebear.com/9.x/notionists/png?seed=legacy";

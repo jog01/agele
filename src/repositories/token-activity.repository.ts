@@ -96,6 +96,13 @@ export class PgTokenActivityRepository {
       .limit(limit);
   }
 
+  async countTrackedHolders(mint: string) {
+    const [row] = await this.db.execute<{ count: number }>(sql`
+      select count(*)::int from positions where mint = ${mint} and quantity > 0
+    `);
+    return row?.count ?? 0;
+  }
+
   async holderUsers(mint: string, filter: TokenHolderUserFilter) {
     const where = "wallets" in filter ? userAddresses(filter.wallets) : sql`p.quantity > 0`;
     const limit = "wallets" in filter ? filter.wallets.length : filter.limit;

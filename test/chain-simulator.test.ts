@@ -3,7 +3,7 @@ import { getBase58Encoder } from "@solana/kit";
 import { loadEnv } from "../src/config/env";
 import { createChainIngest } from "../src/services/chain-ingest";
 import { RpcChainFacts } from "../src/services/chain-ingest/chain-facts";
-import { demoMetadataUri, recordedLaunch } from "../src/services/chain-ingest/demo-metadata";
+import { demoLaunches, demoMetadataUri, recordedLaunch } from "../src/services/chain-ingest/demo-metadata";
 import type { ChainEvent } from "../src/services/chain-ingest/events";
 import { JupiterSolUsdPrice } from "../src/services/chain-ingest/jupiter-sol-usd-price";
 import { resolveMetadata } from "../src/services/chain-ingest/metadata";
@@ -91,34 +91,40 @@ describe("demo chain simulator", () => {
     expect(facts).toBeInstanceOf(RpcChainFacts);
   });
 
-  it("is deterministic, backfills history, uses shared trader wallets and emits migrations followed by swaps", async () => {
+  it("replays exact recorded launch histories at deterministic ages, then uses shared trader wallets", async () => {
     const events = await generate(73);
     const history = (entries: ChainEvent[]) => entries.filter((entry) => entry.blockTime !== now() / 1000);
     expect(history(await generate(73))).toEqual(history(events));
     expect((await generate(74))[0]).not.toEqual(events[0]);
-    const launch = events.find((event) => event.kind === "TokenLaunched")!;
-    expect(launch.blockTime).toBeLessThan(now() / 1000 - 10_000);
-    const fixture = recordedLaunch(launch.mint)!;
-    expect(launch.creator).toBe(fixture.creator ?? wallet);
-    expect(launch.metadataUri).toBe(demoMetadataUri(fixture));
-    const migration = events.find((event) => event.kind === "Migrated")!;
-    expect(migration?.to.venue).toBe("pumpswap");
-    const migrated = new Set(events.filter((event) => event.kind === "Migrated").map((event) => event.mint));
+    const launches = events.filter((event) => event.kind === "TokenLaunched");
+    expect(launches).toHaveLength(demoLaunches().length);
+    const origin = Math.floor(now() / 300_000) * 300;
+    expect(launches[0]?.blockTime).toBe(origin - 3 * 86_400);
+    expect(launches.at(-1)?.blockTime).toBe(origin - 180);
+    for (const launch of launches) {
+      const fixture = demoLaunches().find(({ mint }) => mint === launch.mint)!;
+      expect(launch.creator).toBe(fixture.creator);
+      expect(launch.metadataUri).toBe(demoMetadataUri(fixture));
+      expect(launch.market.address).toBe(fixture.bondingCurve);
+      expect(launch.signature).toBe(fixture.createSignature);
+      const time = launch.blockTime!;
+      const fills = history(events)
+        .filter((event) => event.kind === "Trade")
+        .filter((event) => event.mint === launch.mint);
+      expect(
+        fills.map(({ blockTime, signature, eventIndex, side, quote, base, trader }) => [
+          blockTime! - time,
+          signature,
+          eventIndex,
+          side === "buy" ? 1 : 0,
+          quote.raw,
+          base.raw,
+          trader,
+        ]),
+      ).toEqual(fixture.trades.filter(([offset]) => time + offset <= origin).map((trade) => [...trade]));
+    }
     expect(
-      events.some(
-        (event) =>
-          event.kind === "Trade" && (event.curveProgressBps ?? 0) >= 7000 && !migrated.has(event.mint),
-      ),
-    ).toBe(true);
-    expect(
-      events.some(
-        (event) =>
-          event.kind === "Trade" &&
-          event.mint === migration.mint &&
-          event.market.venue === "pumpswap" &&
-          event.curveProgressBps === undefined &&
-          event.trader === wallet,
-      ),
+      events.some((e) => e.kind === "Trade" && e.blockTime === now() / 1000 && e.trader === wallet),
     ).toBe(true);
     const encoder = getBase58Encoder();
     for (const event of events) {
@@ -137,6 +143,29 @@ describe("demo chain simulator", () => {
     expect(restarted.filter(({ signature, eventIndex }) => keys.has(`${signature}:${eventIndex}`))).toEqual(
       [],
     );
+  });
+
+  it("keeps the forward launch cadence without replacing an archived mint", async () => {
+    const stop = new AbortController();
+    let clock = now();
+    const archived = new Set(demoLaunches().map(({ mint }) => mint));
+    const mints: string[] = [];
+    await new DemoChainSimulator({ seed: 73, now: () => clock, traders: [wallet] }).run(
+      {
+        async ingest(events) {
+          if (clock === now() + 600_000) {
+            mints.push(...events.filter((event) => event.kind === "TokenLaunched").map(({ mint }) => mint));
+            stop.abort();
+          } else if (events.every((event) => event.blockTime === now() / 1000)) {
+            clock += 600_000;
+          }
+        },
+      },
+      stop.signal,
+    );
+    expect(mints).toHaveLength(1);
+    expect(archived.has(mints[0]!)).toBe(false);
+    expect(recordedLaunch(mints[0]!)).toBeDefined();
   });
 
   it("gives every deterministic historical mint a distinct name and ticker", async () => {
@@ -158,6 +187,7 @@ describe("demo chain simulator", () => {
     const prior = used.buy(40_000_000_000n)!;
     const loadState = async () => ({
       labels: [],
+      missingArchiveMints: [],
       tip: { time, nextTransactionIndex: 20 },
       markets: [
         {
@@ -204,6 +234,47 @@ describe("demo chain simulator", () => {
         trade.side === "buy" ? used.buy(BigInt(trade.quote.raw)) : used.sell(BigInt(trade.base.raw));
       expect(fill).toEqual({ sol: BigInt(trade.quote.raw), tokens: BigInt(trade.base.raw) });
     }
+  });
+
+  it("continues fills in the live market after replay ends at a completed curve", async () => {
+    const mint = demoLaunches()[0]!.mint;
+    const time = now() / 1000;
+    const graduation = new Curve().buy(85_000_000_000n)!;
+    const stop = new AbortController();
+    await new DemoChainSimulator({
+      now,
+      traders: [wallet],
+      loadState: async () => ({
+        missingArchiveMints: [],
+        tip: { time, nextTransactionIndex: 1 },
+        markets: [
+          {
+            mint,
+            pool: wallet,
+            migrated: false,
+            trades: [
+              {
+                trader: wallet,
+                side: "buy",
+                venue: "pump.fun",
+                solAmountLamports: String(graduation.sol),
+                tokenAmountRaw: String(graduation.tokens),
+              },
+            ],
+          },
+        ],
+      }),
+    }).run(
+      {
+        async ingest(events) {
+          stop.abort();
+          const [migrate, fill] = events;
+          expect(migrate).toMatchObject({ kind: "Migrated", mint, blockTime: time });
+          expect(fill).toMatchObject({ kind: "Trade", mint, market: { venue: "pumpswap" } });
+        },
+      },
+      stop.signal,
+    );
   });
 
   it("uses virtual constant product reserves, caps graduation at 85 SOL and allows post-migration trading", () => {

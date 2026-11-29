@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { getBase58Decoder } from "@solana/kit";
-import { inArray } from "drizzle-orm";
+import { inArray, sql as pgSql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { env } from "../src/config/env";
@@ -20,6 +20,7 @@ import { LeaderboardService } from "../src/services/leaderboard.service";
 import { demoPrice } from "../src/services/market-data/demo-replay";
 import { MockMarketDataProvider } from "../src/services/market-data/mock.provider";
 import { PortfolioService } from "../src/services/portfolio.service";
+import { positionEpisodes, valueEpisode } from "../src/services/position-episodes";
 import { LEADERBOARD_WINDOWS } from "../src/services/social/leaderboard-store";
 import { TokenService } from "../src/services/token.service";
 import { TraderService } from "../src/services/trader.service";
@@ -650,5 +651,142 @@ describe("public trader profiles", () => {
     } finally {
       priceError = false;
     }
+  });
+
+  it("uses the episode's realized PnL on a sell indexed before its earlier opening buy", async () => {
+    const writer = new PgTradeRepository(db);
+    for (const [side, usd, seconds] of [
+      ["sell", "150", 1],
+      ["buy", "100", 0],
+    ] as const) {
+      await writer.record({
+        userId: ids[3]!,
+        wallet: wallets[3]!,
+        mint,
+        side,
+        usd: decimal(usd),
+        symbol: "TEST",
+        name: "Test",
+        decimals: 6,
+        amount: decimal("10"),
+        quoteMint: USDC_MINT,
+        quoteAmount: decimal(usd),
+        imageUrl: null,
+        signature: crypto.randomUUID(),
+        timestamp: FIXED_NOW / 1000 - 90 * 86_400,
+        slot: 100,
+        transactionIndex: 3,
+        eventIndex: seconds,
+      });
+    }
+    const result = await request(wallets[3], `/positions/${mint}`);
+    expect(result.status).toBe(200);
+    const replay = TraderPositionSchema.parse(await result.json());
+    expect(replay.fills.map((fill) => fill.side)).toEqual(["buy", "sell"]);
+    expect(replay.realizedPnlUsd).toBe(50);
+    expect(replay.fills.at(-1)?.realizedPnlUsd).toBe(50);
+    const transactions = await request(wallets[3], `/positions/${mint}/transactions`);
+    expect(transactions.status).toBe(200);
+    expect(await transactions.json()).toMatchObject({
+      transactions: [{ side: "sell", realizedPnlUsd: 50 }, { side: "buy" }],
+    });
+  });
+
+  it("keeps a full exit separate from a reentry at the same chain key and timestamp", async () => {
+    const at = new Date(FIXED_NOW - 60_000);
+    const common = {
+      userId: ids[3]!,
+      mint,
+      walletAddress: wallets[3]!,
+      tokenAmount: "10",
+      priceUsd: "10",
+      slot: 101,
+      transactionIndex: 3,
+      eventIndex: 1,
+      createdAt: at,
+    };
+    const positionId = crypto.randomUUID();
+    const route = `/positions/${mint}`;
+    await db.insert(schema.trades).values([
+      {
+        ...common,
+        id: positionId,
+        side: "buy",
+        quoteAmountUsd: "100",
+        signature: crypto.randomUUID(),
+        executedAt: new Date(at.getTime() - 1000),
+        eventIndex: 0,
+      },
+      {
+        ...common,
+        id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        side: "sell",
+        quoteAmountUsd: "150",
+        signature: crypto.randomUUID(),
+        executedAt: at,
+      },
+      {
+        ...common,
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        side: "buy",
+        quoteAmountUsd: "200",
+        signature: crypto.randomUUID(),
+        executedAt: at,
+      },
+    ]);
+    const closed = await request(wallets[3], `${route}?positionId=${positionId}`);
+    expect(closed.status).toBe(200);
+    expect(await closed.json()).toMatchObject({
+      closedAt: at.getTime() / 1000,
+      quantity: 0,
+      realizedPnlUsd: 50,
+      fills: [{ side: "buy" }, { side: "sell" }],
+    });
+    const open = await request(wallets[3], route);
+    expect(open.status).toBe(200);
+    expect(await open.json()).toMatchObject({
+      closedAt: null,
+      quantity: 10,
+      realizedPnlUsd: 0,
+      remainingCostBasisUsd: 200,
+      fills: [{ side: "buy" }],
+    });
+  });
+
+  it("replays a legacy opening buy before its exit even when the backfilled sell sequence comes first", async () => {
+    const migration = await Bun.file(
+      new URL("../sql/migrations/0019_trade_fill_sequence.sql", import.meta.url),
+    ).text();
+    const namespace = `fill_migration_${crypto.randomUUID().replaceAll("-", "")}`;
+    await db.transaction(async (tx) => {
+      await tx.execute(pgSql`create schema ${pgSql.identifier(namespace)}`);
+      await tx.execute(pgSql`set local search_path to ${pgSql.identifier(namespace)}`);
+      await tx.execute(pgSql`create table trades (like public.trades including defaults)`);
+      await tx.execute(pgSql`alter table trades drop column fill_sequence`);
+      const at = new Date(FIXED_NOW);
+      const sellId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      const buyId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+      await tx.execute(pgSql`
+        insert into trades (id, user_id, mint, side, token_amount, quote_amount_usd, price_usd, signature, executed_at)
+        values
+          (${sellId}, ${ids[3]!}, ${mint}, 'sell', 10, 150, 15, 'legacy-sell', ${at.toISOString()}),
+          (${buyId}, ${ids[3]!}, ${mint}, 'buy', 10, 100, 10, 'legacy-buy', ${at.toISOString()})
+      `);
+      for (const statement of migration.split("--> statement-breakpoint"))
+        await tx.execute(pgSql.raw(statement));
+      const fills = await tx.select().from(schema.trades).orderBy(schema.trades.fillSequence);
+      expect(fills.map(({ id }) => id)).toEqual([sellId, buyId]);
+      const [episode] = positionEpisodes(fills);
+      expect(episode?.fills.map(({ id }) => id)).toEqual([buyId, sellId]);
+      expect(episode?.closedAt).toEqual(at);
+      expect(valueEpisode(episode!, null).realizedPnlUsd).toBe(50);
+      const [inserted] = await tx.execute<{ fill_sequence: string }>(pgSql`
+        insert into trades (user_id, mint, side, token_amount, quote_amount_usd, price_usd, signature, executed_at)
+        values (${ids[3]!}, ${mint}, 'buy', 10, 200, 20, 'new-buy', ${at.toISOString()})
+        returning fill_sequence
+      `);
+      expect(BigInt(inserted!.fill_sequence)).toBeGreaterThan(fills.at(-1)!.fillSequence);
+      await tx.execute(pgSql`drop schema ${pgSql.identifier(namespace)} cascade`);
+    });
   });
 });

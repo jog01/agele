@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   bigserial,
   index,
   numeric,
@@ -20,6 +21,7 @@ export const trades = pgTable(
   "trades",
   {
     id: uuid().primaryKey().defaultRandom(),
+    fillSequence: bigserial({ mode: "bigint" }).notNull(),
     userId: uuid()
       .notNull()
       .references(() => users.id),
@@ -35,6 +37,9 @@ export const trades = pgTable(
     marketCapUsd: numeric({ precision: 38, scale: 18 }),
     realizedPnlUsd: numeric({ precision: 38, scale: 18 }),
     signature: text().notNull(),
+    slot: bigint({ mode: "number" }),
+    transactionIndex: bigint({ mode: "number" }),
+    eventIndex: bigint({ mode: "number" }),
     executedAt: timestamp({ withTimezone: true }).notNull(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },

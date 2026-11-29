@@ -51,6 +51,25 @@ function hasIndexedMarketData(token: TokenRow | undefined): token is TokenRow {
   return !!token && (token.source === "demo" || token.lastTradeKey !== null || token.priceUsd > 0);
 }
 
+function fillDemoCandleGaps(candles: CandleDto[], seconds: number, limit: number): CandleDto[] {
+  const last = candles.at(-1);
+  if (!last) return candles;
+  const start = last.time - (limit - 1) * seconds;
+  const result: CandleDto[] = [];
+  let previous: CandleDto | undefined;
+  for (const candle of candles) {
+    if (previous) {
+      const price = previous.close;
+      for (let time = Math.max(start, previous.time + seconds); time < candle.time; time += seconds) {
+        result.push({ time, open: price, high: price, low: price, close: price, volume: 0 });
+      }
+    }
+    if (candle.time >= start) result.push(candle);
+    previous = candle;
+  }
+  return result;
+}
+
 export class IndexedMarketDataProvider implements MarketDataProvider {
   readonly name = "indexed";
   private readonly now: () => number;
@@ -151,6 +170,8 @@ export class IndexedMarketDataProvider implements MarketDataProvider {
   async listTrending(limit: number) {
     if (this.options.upstreamTrending) return this.options.upstream.listTrending(limit);
     const now = this.seconds();
+    const recorded = (await this.options.recorded?.listTrending(limit)) ?? [];
+    const recordedMints = new Set(recorded.map(({ mint }) => mint));
     const rows = await this.tokens()
       .where(eq(chainTokens.source, this.options.source))
       .orderBy(
@@ -160,7 +181,14 @@ export class IndexedMarketDataProvider implements MarketDataProvider {
         chainTokens.mint,
       )
       .limit(limit);
-    return Promise.all(rows.map(async (row) => tokenDto(row, await tokenStats(this.db, row, now))));
+    const indexed = await Promise.all(
+      rows
+        .filter(({ mint }) => !recordedMints.has(mint))
+        .map(async (row) => tokenDto(row, await tokenStats(this.db, row, now))),
+    );
+    return recorded.length
+      ? [...recorded, ...indexed].sort((a, b) => b.volume24hUsd - a.volume24hUsd).slice(0, limit)
+      : indexed;
   }
 
   async searchTokens(query: string) {
@@ -276,21 +304,21 @@ export class IndexedMarketDataProvider implements MarketDataProvider {
       return this.options.upstream.getCandles(mint, interval, limit);
     }
     const seconds = INTERVAL_SECONDS[interval];
-    if (interval === "1m") {
-      const result = await this.db.execute<CandleDto>(sql`
+    const result =
+      interval === "1m"
+        ? await this.db.execute<CandleDto>(sql`
         select time::float8, open, high, low, close, volume from chain_candles_1m
         where source = ${token.source} and mint = ${mint} order by time desc limit ${limit}
-      `);
-      return [...result].reverse();
-    }
-    const result = await this.db.execute<CandleDto>(sql`
+      `)
+        : await this.db.execute<CandleDto>(sql`
       select bucket::float8 as time, (array_agg(open order by time))[1] as open,
         max(high) as high, min(low) as low, (array_agg(close order by time desc))[1] as close, sum(volume) as volume
       from (select *, time / ${seconds}::bigint * ${seconds}::bigint as bucket from chain_candles_1m
         where source = ${token.source} and mint = ${mint}) candles
       group by bucket order by bucket desc limit ${limit}
     `);
-    return [...result].reverse();
+    const candles = [...result].reverse();
+    return token.source === "demo" ? fillDemoCandleGaps(candles, seconds, limit) : candles;
   }
 
   async getRecentTrades(mint: string, limit: number) {
@@ -320,8 +348,8 @@ export class IndexedMarketDataProvider implements MarketDataProvider {
   async getHolders(mint: string, limit: number): Promise<TokenHoldersDto> {
     const recorded = await this.options.recorded?.getToken(mint);
     if (this.options.source === "demo" && recorded) {
-      const rows = await this.db.execute<{ wallet: string; quantity: string; total: number }>(sql`
-        select u.wallet_address as wallet, p.quantity, count(*) over ()::int as total
+      const rows = await this.db.execute<{ wallet: string; quantity: string }>(sql`
+        select u.wallet_address as wallet, p.quantity
         from positions p join users u on u.id = p.user_id
         where p.mint = ${mint} and p.quantity > 0 and u.demo and u.wallet_address is not null
         order by p.quantity desc, u.wallet_address limit ${Math.max(limit, 10)}
@@ -339,7 +367,7 @@ export class IndexedMarketDataProvider implements MarketDataProvider {
       });
       return {
         mint,
-        totalHolders: rows[0]?.total ?? 0,
+        totalHolders: recorded.holders,
         top10Pct: holders.slice(0, 10).reduce((sum, holder) => sum + holder.pctSupply, 0),
         holders: holders.slice(0, limit),
         updatedAt: this.seconds(),

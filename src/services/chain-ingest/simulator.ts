@@ -5,9 +5,10 @@ import type { IntervalValue } from "../../schemas/token";
 import { SOL_MINT } from "../helius-parser";
 import { demoCandles, demoPrice } from "../market-data/demo-replay";
 import type { ChainFacts, SolUsdPrice } from "./chain-facts";
-import { demoLaunches, demoMetadataUri } from "./demo-metadata";
+import { demoLaunchCandidates, demoLaunches, demoMetadataUri } from "./demo-metadata";
 import { DEMO_ACTIVE_MARKETS, type DemoState } from "./demo-state";
-import type { ChainEvent, ChainEventSink, ChainEventSource, Market } from "./events";
+import type { ChainEvent, ChainEventSink, ChainEventSource, EventRef, Market } from "./events";
+import { PROGRAMS } from "./programs";
 
 const DECIMALS = 6;
 const TOKEN_UNIT = 10n ** BigInt(DECIMALS);
@@ -16,9 +17,11 @@ const VIRTUAL_SOL = 30n * LAMPORTS;
 const VIRTUAL_TOKENS = 1_073_000_000n * TOKEN_UNIT;
 const GRADUATION = 85n * LAMPORTS;
 const SUPPLY = 1_000_000_000n * TOKEN_UNIT;
-const pumpProgram = "6EF8rrecthR5Dkzonxso9wC4DT6xKz3zZR3TS2RgC7g";
-const swapProgram = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA";
+const pumpProgram = PROGRAMS.pump;
+const swapProgram = PROGRAMS.pumpSwap;
 const launchInterval = 600;
+const youngestSeedAge = 3 * 60;
+const oldestSeedAge = 3 * 86_400;
 const base58 = getBase58Decoder();
 
 export class Curve {
@@ -92,18 +95,17 @@ type DemoToken = {
   curve: Curve;
   balances: Map<string, bigint>;
   heat: number;
-  cooldownUntil: number;
 };
 
 type SimulatorOptions = {
   seed?: number;
   traders?: readonly string[];
   now?: () => number;
-  historyHours?: number;
   loadState?: () => Promise<DemoState | null>;
 };
 
 class Simulation {
+  private readonly launchCandidates;
   private readonly random: () => number;
   private readonly traders: readonly string[];
   private readonly tokens: DemoToken[] = [];
@@ -114,6 +116,8 @@ class Simulation {
   private live = false;
 
   constructor(seed: number, firstLaunch: number, traders?: readonly string[]) {
+    const archived = new Set(demoLaunches().map(({ mint }) => mint));
+    this.launchCandidates = demoLaunchCandidates().filter(({ mint }) => !archived.has(mint));
     this.random = mulberry32(seed);
     this.launchIndex = firstLaunch;
     this.traders = traders?.length ? traders : Array.from({ length: 48 }, () => this.address());
@@ -130,7 +134,7 @@ class Simulation {
     this.live = true;
   }
 
-  restore({ markets, tip }: DemoState) {
+  restore({ markets, tip }: Pick<DemoState, "markets" | "tip">) {
     this.lastTime = tip.time;
     this.tx = tip.nextTransactionIndex;
     for (const { mint, pool, migrated, trades } of markets) {
@@ -160,11 +164,10 @@ class Simulation {
         curve,
         balances,
         heat,
-        cooldownUntil: 0,
       });
     }
     this.launches = markets.length;
-    const lastLaunch = demoLaunches().findIndex(({ mint }) => mint === markets.at(-1)?.mint);
+    const lastLaunch = this.launchCandidates.findIndex(({ mint }) => mint === markets.at(-1)?.mint);
     if (lastLaunch >= 0) this.launchIndex = lastLaunch + 1;
   }
 
@@ -188,81 +191,150 @@ class Simulation {
     };
   }
 
-  launch(time: number, hot = false): ChainEvent {
-    const fixture = demoLaunches();
-    const launch = fixture[this.launchIndex++ % fixture.length]!;
+  launch(time: number): ChainEvent | undefined {
+    const launch = this.launchCandidates[this.launchIndex++ % this.launchCandidates.length];
+    if (!launch) return;
     const { mint } = launch;
     const market: Market = { address: this.address(), venue: "pump.fun", programId: pumpProgram };
-    const heat = this.launches++ % 4 === 0 || hot ? 0.97 : 0.15 + this.random() * 0.53;
-    this.tokens.push({ mint, market, curve: new Curve(), balances: new Map(), heat, cooldownUntil: 0 });
+    const heat = this.launches++ % 4 === 0 ? 0.97 : 0.15 + this.random() * 0.53;
+    const existing = this.tokens.findIndex((token) => token.mint === mint);
+    if (existing >= 0) this.tokens.splice(existing, 1);
+    this.tokens.push({ mint, market, curve: new Curve(), balances: new Map(), heat });
     if (this.tokens.length > DEMO_ACTIVE_MARKETS) this.tokens.shift();
     return {
       ...this.ref(mint, time),
       kind: "TokenLaunched",
       market,
-      creator: launch.creator ?? this.pick(this.traders),
+      creator: launch.creator ?? this.address(),
       decimals: launch.decimals,
       metadataUri: demoMetadataUri(launch),
     };
   }
 
-  coolOff(mint: string, until: number) {
-    const token = this.tokens.find((entry) => entry.mint === mint);
-    if (token) token.cooldownUntil = until;
+  private migrate(token: DemoToken, ref: EventRef): ChainEvent {
+    const from = token.market;
+    const to: Market = { address: this.address(), venue: "pumpswap", programId: swapProgram };
+    token.market = to;
+    token.curve.migrate();
+    return { ...ref, kind: "Migrated", from, to };
   }
 
-  trade(time: number, momentumMint?: string): ChainEvent[] {
+  trade(time: number): ChainEvent[] {
     if (!this.tokens.length) return [];
     const active = this.tokens.filter((t) => t.market.venue === "pump.fun" && t.heat > 0.9);
     const migrated = this.tokens.filter((t) => t.market.venue === "pumpswap");
     const roll = this.random();
-    const momentum = momentumMint ? this.tokens.find((entry) => entry.mint === momentumMint) : undefined;
     const token =
-      momentum ??
-      (roll < 0.45 && active.length
+      roll < 0.45 && active.length
         ? this.pick(active)
         : roll < 0.68 && migrated.length
           ? this.pick(migrated)
-          : this.pick(this.tokens));
+          : this.pick(this.tokens);
+    const events: ChainEvent[] = [];
+    if (token.market.venue === "pump.fun" && token.curve.progressBps >= 10_000)
+      events.push(this.migrate(token, this.ref(token.mint, time)));
     const trader = this.pick(this.traders);
     const balance = token.balances.get(trader) ?? 0n;
     const onCurve = token.market.venue === "pump.fun";
-    const coolingOff = time < token.cooldownUntil;
-    const sell = !momentumMint && balance > 0n && this.random() < (onCurve ? 1 - token.heat : 0.57);
-    const budget = momentumMint
-      ? 5.15 + this.random() * 0.7
-      : coolingOff
-        ? 0.005 + this.random() * 0.035
-        : onCurve && token.heat > 0.9
-          ? 2 + this.random() * 5
-          : 0.03 + this.random() * 1.8;
-    const salePct = sell ? (coolingOff ? 1 : 10 + Math.floor(this.random() * 50)) : 0;
+    const sell = balance > 0n && this.random() < (onCurve ? 1 - token.heat : 0.57);
+    const budget = onCurve && token.heat > 0.9 ? 2 + this.random() * 5 : 0.03 + this.random() * 1.8;
+    const salePct = sell ? 10 + Math.floor(this.random() * 50) : 0;
     const fill = sell
       ? token.curve.sell((balance * BigInt(salePct)) / 100n)
       : token.curve.buy(BigInt(Math.floor(budget * Number(LAMPORTS))));
-    if (!fill) return [];
+    if (!fill) return events;
     token.balances.set(trader, balance + (sell ? -fill.tokens : fill.tokens));
     const ref = this.ref(token.mint, time);
-    const events: ChainEvent[] = [
-      {
-        ...ref,
-        kind: "Trade",
-        market: token.market,
-        trader,
-        side: sell ? "sell" : "buy",
-        base: { mint: token.mint, raw: String(fill.tokens), decimals: DECIMALS },
-        quote: { mint: SOL_MINT, raw: String(fill.sol), decimals: 9 },
-        ...(onCurve ? { curveProgressBps: token.curve.progressBps } : {}),
-      },
-    ];
+    events.push({
+      ...ref,
+      kind: "Trade",
+      market: token.market,
+      trader,
+      side: sell ? "sell" : "buy",
+      base: { mint: token.mint, raw: String(fill.tokens), decimals: DECIMALS },
+      quote: { mint: SOL_MINT, raw: String(fill.sol), decimals: 9 },
+      ...(onCurve ? { curveProgressBps: token.curve.progressBps } : {}),
+    });
     if (onCurve && token.curve.progressBps >= 10_000) {
-      const pool: Market = { address: this.address(), venue: "pumpswap", programId: swapProgram };
-      events.push({ ...ref, eventIndex: 1, kind: "Migrated", from: token.market, to: pool });
-      token.market = pool;
-      token.curve.migrate();
+      events.push(this.migrate(token, { ...ref, eventIndex: 1 }));
     }
     return events;
   }
+}
+
+function seedMarkets(origin: number, firstLaunch: number, missing?: ReadonlySet<string>) {
+  const fixture = demoLaunches();
+  const launches = [...fixture.slice(firstLaunch), ...fixture.slice(0, firstLaunch)];
+  const events: ChainEvent[] = [];
+  const markets: DemoState["markets"] = [];
+  for (const [index, launch] of launches.entries()) {
+    if (missing && !missing.has(launch.mint)) continue;
+    const age = Math.round(
+      oldestSeedAge * (youngestSeedAge / oldestSeedAge) ** (index / Math.max(1, launches.length - 1)),
+    );
+    const time = origin - age;
+    const market: Market = { address: launch.bondingCurve, venue: "pump.fun", programId: pumpProgram };
+    const ref = (blockTime: number, signature: string, eventIndex: number) => ({
+      source: "demo" as const,
+      mint: launch.mint,
+      slot: blockTime * 3,
+      transactionIndex: 0,
+      blockTime,
+      signature,
+      eventIndex,
+    });
+    events.push({
+      ...ref(time, launch.createSignature, launch.createEventIndex),
+      kind: "TokenLaunched",
+      market,
+      creator: launch.creator,
+      decimals: launch.decimals,
+      metadataUri: demoMetadataUri(launch),
+    });
+    const trades: DemoState["markets"][number]["trades"] = [];
+    const curve = new Curve();
+    for (const [offset, signature, eventIndex, buy, lamports, tokens, trader] of launch.trades) {
+      if (offset > age) break;
+      const side = buy ? "buy" : "sell";
+      curve.applyFill(side, BigInt(lamports), BigInt(tokens));
+      events.push({
+        ...ref(time + offset, signature, eventIndex),
+        kind: "Trade",
+        market,
+        trader,
+        side,
+        base: { mint: launch.mint, raw: tokens, decimals: launch.decimals },
+        quote: { mint: SOL_MINT, raw: lamports, decimals: 9 },
+        curveProgressBps: Math.max(0, Math.min(10_000, curve.progressBps)),
+      });
+      trades.push({
+        trader,
+        side,
+        venue: market.venue,
+        solAmountLamports: lamports,
+        tokenAmountRaw: tokens,
+      });
+    }
+    markets.push({ mint: launch.mint, pool: market.address, migrated: false, trades });
+  }
+  events.sort((a, b) => a.slot - b.slot);
+  let slot = -1;
+  let transactionIndex = 0;
+  for (const event of events) {
+    if (event.slot !== slot) {
+      slot = event.slot;
+      transactionIndex = 0;
+    }
+    event.transactionIndex = transactionIndex++;
+  }
+  const last = events.at(-1)!;
+  return {
+    events,
+    state: {
+      markets: markets.slice(-DEMO_ACTIVE_MARKETS),
+      tip: { time: last?.blockTime ?? 0, nextTransactionIndex: last ? last.transactionIndex + 1 : 0 },
+    },
+  };
 }
 
 export class DemoChainSimulator implements ChainEventSource {
@@ -271,43 +343,35 @@ export class DemoChainSimulator implements ChainEventSource {
   async run(sink: ChainEventSink, signal: AbortSignal) {
     if (signal.aborted) return;
     const now = () => Math.floor((this.options.now ?? Date.now)() / 1000);
-    const start = now();
-    const origin = Math.floor(start / 300) * 300;
-    const originHistory = origin - (this.options.historyHours ?? 3) * 3600;
+    const origin = Math.floor(now() / 300) * 300;
+    const seed = this.options.seed ?? 0;
+    const firstLaunch = Math.floor(origin / launchInterval) + seed;
     const sim = new Simulation(
       this.options.seed ?? hash(`demo:${origin}`),
-      Math.floor(originHistory / launchInterval) + (this.options.seed ?? 0),
+      firstLaunch,
       this.options.traders,
     );
     const state = await this.options.loadState?.();
-    if (state) sim.restore(state);
-    let pending: ChainEvent[] = [];
-    let momentumMint: string | undefined;
-    for (let time = originHistory; !state && time < origin && !signal.aborted; time += 12) {
-      if ((time - originHistory) % launchInterval === 0) pending.push(sim.launch(time));
-      if (time === origin - 144) {
-        const launch = sim.launch(time, true);
-        pending.push(launch);
-        momentumMint = launch.mint;
-      }
-      if (momentumMint) pending.push(...sim.trade(time, momentumMint));
-      else pending.push(...sim.trade(time), ...sim.trade(time));
-      if (pending.length >= 100) {
-        await sink.ingest(pending);
-        pending = [];
-      }
+    if (signal.aborted) return;
+    const missing = state ? new Set(state.missingArchiveMints) : undefined;
+    const seeded = seedMarkets(origin, seed % demoLaunches().length, missing);
+    let current = state;
+    if (seeded.events.length) {
+      await sink.ingest(seeded.events);
+      if (signal.aborted) return;
+      current = await this.options.loadState?.();
     }
     if (signal.aborted) return;
-    if (pending.length) await sink.ingest(pending);
+    sim.restore(current ?? seeded.state);
     sim.startLive();
-    if (momentumMint) sim.coolOff(momentumMint, now() + 180);
-    let time = Math.max(now(), state?.tip.time ?? 0);
-    let nextLaunch = time;
+    let time = Math.max(now(), current?.tip.time ?? 0);
+    let nextLaunch = time + launchInterval;
     while (!signal.aborted) {
       time = Math.max(time, now());
       const events: ChainEvent[] = [];
       if (time >= nextLaunch) {
-        events.push(sim.launch(time));
+        const launch = sim.launch(time);
+        if (launch) events.push(launch);
         nextLaunch = time + launchInterval;
       }
       events.push(...sim.trade(time), ...sim.trade(time));

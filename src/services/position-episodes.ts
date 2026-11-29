@@ -1,4 +1,4 @@
-import { decimal } from "../lib/decimal";
+import { decimal, divide, formatDecimal } from "../lib/decimal";
 import type { Trade } from "../models";
 
 export interface PositionEpisode {
@@ -10,25 +10,34 @@ export interface PositionEpisode {
   costBasis: bigint;
   invested: bigint;
   bought: bigint;
+  realizedProceeds: bigint;
   realizedPnl: bigint;
+  realizedByFill: Map<string, bigint>;
   fills: Trade[];
+}
+
+function orderedFills(trades: Trade[]) {
+  const haveSlots = trades.every((trade) => trade.slot !== null);
+  return trades.toSorted(
+    (a, b) =>
+      (haveSlots ? a.slot! - b.slot! : a.executedAt.getTime() - b.executedAt.getTime()) ||
+      (a.slot ?? Number.MAX_SAFE_INTEGER) - (b.slot ?? Number.MAX_SAFE_INTEGER) ||
+      (a.transactionIndex ?? Number.MAX_SAFE_INTEGER) - (b.transactionIndex ?? Number.MAX_SAFE_INTEGER) ||
+      (a.eventIndex ?? Number.MAX_SAFE_INTEGER) - (b.eventIndex ?? Number.MAX_SAFE_INTEGER) ||
+      a.executedAt.getTime() - b.executedAt.getTime() ||
+      (a.fillSequence < b.fillSequence ? -1 : a.fillSequence > b.fillSequence ? 1 : 0) ||
+      a.id.localeCompare(b.id),
+  );
 }
 
 export function positionEpisodes(trades: Trade[]) {
   const episodes: PositionEpisode[] = [];
   const open = new Map<string, PositionEpisode>();
-  const ordered = trades.toSorted(
-    (a, b) =>
-      a.executedAt.getTime() - b.executedAt.getTime() ||
-      a.createdAt.getTime() - b.createdAt.getTime() ||
-      Number(a.side === "sell") - Number(b.side === "sell") ||
-      a.id.localeCompare(b.id),
-  );
-  for (const trade of ordered) {
+  function applyFill(trade: Trade) {
     let position = open.get(trade.mint);
     const amount = decimal(trade.tokenAmount);
     const usd = decimal(trade.quoteAmountUsd);
-    if (amount <= 0n) continue;
+    if (amount <= 0n) return;
     if (trade.side === "buy") {
       if (!position) {
         position = {
@@ -40,7 +49,9 @@ export function positionEpisodes(trades: Trade[]) {
           costBasis: 0n,
           invested: 0n,
           bought: 0n,
+          realizedProceeds: 0n,
           realizedPnl: 0n,
+          realizedByFill: new Map(),
           fills: [],
         };
         episodes.push(position);
@@ -51,7 +62,7 @@ export function positionEpisodes(trades: Trade[]) {
       position.invested += usd;
       position.bought += amount;
     } else {
-      if (!position) continue;
+      if (!position) return;
       let sold = amount;
       if (sold > position.quantity) sold = position.quantity;
       const proceeds = (usd * sold) / amount;
@@ -63,7 +74,9 @@ export function positionEpisodes(trades: Trade[]) {
         sold === position.quantity || impliedBasis < 0n || impliedBasis > position.costBasis
           ? weightedBasis
           : impliedBasis;
-      position.realizedPnl += realized;
+      position.realizedProceeds += proceeds;
+      position.realizedPnl += proceeds - basis;
+      position.realizedByFill.set(trade.id, proceeds - basis);
       position.quantity -= sold;
       position.costBasis -= basis;
       if (!position.quantity) {
@@ -73,7 +86,61 @@ export function positionEpisodes(trades: Trade[]) {
     }
     position.fills.push(trade);
   }
+
+  let tied: Trade[] = [];
+  function applyUnorderedGroup() {
+    const deferredSells: Trade[] = [];
+    for (const trade of tied) {
+      if (trade.side === "sell" && decimal(trade.tokenAmount) > (open.get(trade.mint)?.quantity ?? 0n)) {
+        deferredSells.push(trade);
+      } else {
+        applyFill(trade);
+      }
+    }
+    for (const trade of deferredSells) applyFill(trade);
+    tied = [];
+  }
+
+  for (const trade of orderedFills(trades)) {
+    const hasChainOrder = trade.slot !== null || trade.transactionIndex !== null || trade.eventIndex !== null;
+    if (tied.length && (hasChainOrder || tied[0]!.executedAt.getTime() !== trade.executedAt.getTime())) {
+      applyUnorderedGroup();
+    }
+    if (hasChainOrder) applyFill(trade);
+    else tied.push(trade);
+  }
+  if (tied.length) applyUnorderedGroup();
   return episodes;
+}
+
+export function valueEpisode(episode: PositionEpisode, quote: number | null) {
+  const number = (value: bigint) => Number(formatDecimal(value));
+  const quantity = number(episode.quantity);
+  const investedUsd = number(episode.invested);
+  const remainingCostBasisUsd = number(episode.costBasis);
+  const avgCostUsd = number(
+    divide(episode.quantity ? episode.costBasis : episode.invested, episode.quantity || episode.bought),
+  );
+  const priceUsd = quote ?? avgCostUsd;
+  const valueUsd = quote === null ? remainingCostBasisUsd : quantity * priceUsd;
+  const realizedProceedsUsd = number(episode.realizedProceeds);
+  const realizedPnlUsd = number(episode.realizedPnl);
+  const unrealizedPnlUsd = valueUsd - remainingCostBasisUsd;
+  const pnlUsd = realizedPnlUsd + unrealizedPnlUsd;
+  const pnlPct = investedUsd > 0 ? (100 * pnlUsd) / investedUsd : 0;
+  return {
+    quantity,
+    investedUsd,
+    remainingCostBasisUsd,
+    avgCostUsd,
+    priceUsd,
+    valueUsd,
+    realizedProceedsUsd,
+    realizedPnlUsd,
+    unrealizedPnlUsd,
+    pnlUsd,
+    pnlPct,
+  };
 }
 
 /** Token-weighted average market cap of one side's fills, or null when any fill lacks cap data. */

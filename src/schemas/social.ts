@@ -213,6 +213,9 @@ export const PositionsLeaderboardEntrySchema = z
       imageUrl: z.string().nullable(),
     }),
     totalInvestedUsd: z.number().openapi({ description: "Sum of the position's buys in USD" }),
+    realizedProceedsUsd: z
+      .number()
+      .describe("Sale proceeds for the closed position; subtract totalInvestedUsd to get realizedPnlUsd"),
     realizedPnlUsd: z.number(),
     pnlPct: z.number().openapi({ description: "realizedPnlUsd / totalInvestedUsd x 100" }),
     avgEntryMarketCapUsd: z.number().nullable(),

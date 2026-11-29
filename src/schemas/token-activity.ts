@@ -69,8 +69,15 @@ export const HolderPositionSchema = z
   .object({
     positionId: z.string().describe("Opening fill ID of the open position, for replay"),
     firstBoughtAt: z.number().int().describe("Unix seconds"),
-    investedUsd: z.number(),
+    investedUsd: z.number().describe("Sum of buys for this open position, before any sales"),
     avgEntryMarketCapUsd: z.number().nullable(),
+    valueUsd: z
+      .number()
+      .describe(
+        "Current value of the Agele position; in all scope the outer valueUsd represents the market wallet",
+      ),
+    remainingCostBasisUsd: z.number().describe("Cost basis of the remaining position"),
+    realizedProceedsUsd: z.number().describe("Sale proceeds attributed to this position"),
     realizedPnlUsd: z.number(),
     unrealizedPnlUsd: z.number(),
     pnlUsd: z.number(),
@@ -95,8 +102,13 @@ export const TokenHolderListSchema = z
   .object({
     mint: z.string(),
     scope: z.enum(["all", "traders"]),
-    totalHolders: z.number().int(),
-    top10Pct: z.number(),
+    totalHolders: z.number().int().describe("Market holder count, from the same stats as token detail"),
+    trackedHolders: z.number().int().describe("Agele users with a positive indexed position in this token"),
+    top10Pct: z
+      .number()
+      .describe(
+        "Percentage of total supply held by the largest ten owners available in this scope, before filters and limit",
+      ),
     holders: z.array(
       z.object({
         rank: z.number().int().describe("Rank within the unfiltered list for this scope"),

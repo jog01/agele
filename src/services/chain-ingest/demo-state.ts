@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { chainCandles, chainTokens, chainTrades } from "../../models/chain";
 import { demoAssetUrl } from "../demo-assets";
-import { demoLaunches, demoMetadataUri } from "./demo-metadata";
+import { demoLaunchCandidates, demoLaunches, demoLaunchVersion, demoMetadataUri } from "./demo-metadata";
 import { repriceDemoChain } from "./demo-valuation";
 
 export const DEMO_ACTIVE_MARKETS = 48;
@@ -15,6 +15,7 @@ type DemoTrade = Pick<
 export type DemoState = {
   markets: { mint: string; pool: string; migrated: boolean; trades: DemoTrade[] }[];
   tip: { time: number; nextTransactionIndex: number };
+  missingArchiveMints: readonly string[];
 };
 
 type DemoStorage = Pick<Db, "execute" | "delete">;
@@ -34,12 +35,18 @@ export async function clearDemoMarkets(tx: DemoStorage, mints: string[]) {
 }
 
 async function upgradeDemoLaunches(tx: DemoStorage) {
-  const fixture = demoLaunches();
-  const retired = sql`c.source = 'demo' and (
+  const fixture = demoLaunchCandidates();
+  const archived = JSON.stringify(demoLaunches().map(({ mint }) => mint));
+  const retired = sql`c.source = 'demo'
+    and c.mint not in (select jsonb_array_elements_text(${archived}::jsonb))
+    and (
     c.image_url = 'https://api.dicebear.com/9.x/bottts-neutral/png?seed=' || c.mint
     or (
       right(c.image_url, length('/demo/logos/' || c.mint || '.webp')) = '/demo/logos/' || c.mint || '.webp'
-      and c.mint not in (select jsonb_array_elements_text(${JSON.stringify(fixture.map(({ mint }) => mint))}::jsonb))
+      and (
+        c.mint not in (select jsonb_array_elements_text(${JSON.stringify(fixture.map(({ mint }) => mint))}::jsonb))
+        or position(${demoLaunchVersion} in coalesce(c.metadata_uri, '')) = 0
+      )
     )
   )`;
   const removed = await tx.execute<{ mint: string }>(sql`
@@ -76,6 +83,39 @@ export async function readDemoState(db: Db): Promise<DemoState | null> {
   await prepareDemoLaunches(db);
   return db.transaction(
     async (tx) => {
+      const archive = demoLaunches();
+      const creates = archive.map(({ mint, createSignature, createEventIndex }) => ({
+        mint,
+        signature: createSignature,
+        event_index: createEventIndex,
+      }));
+      const unseeded = await tx.execute<{ mint: string; legacy: boolean }>(sql`
+        select a.mint, c.mint is not null as legacy
+        from jsonb_to_recordset(${JSON.stringify(creates)}::jsonb)
+          as a(mint text, signature text, event_index bigint)
+        left join chain_tokens c on c.source = 'demo' and c.mint = a.mint
+        where c.mint is null or not exists (
+          select 1 from chain_events e
+          where e.source = 'demo' and e.signature = a.signature and e.event_index = a.event_index
+        )
+      `);
+      await clearDemoMarkets(
+        tx,
+        unseeded.filter(({ legacy }) => legacy).map(({ mint }) => mint),
+      );
+      const unseededMints = new Set(unseeded.map(({ mint }) => mint));
+      const missing = archive.filter(({ mint }) => unseededMints.has(mint));
+      if (missing.length) {
+        const receipts = missing.flatMap(({ createSignature, createEventIndex, trades }) => [
+          [createSignature, createEventIndex],
+          ...trades.map(([, signature, eventIndex]) => [signature, eventIndex]),
+        ]);
+        await tx.execute(sql`
+          delete from chain_events e
+          using jsonb_array_elements(${JSON.stringify(receipts)}::jsonb) r(key)
+          where e.source = 'demo' and e.signature = r.key->>0 and e.event_index = (r.key->>1)::bigint
+        `);
+      }
       const markets = await tx
         .select({
           mint: chainTokens.mint,
@@ -138,6 +178,7 @@ export async function readDemoState(db: Db): Promise<DemoState | null> {
           trades: byMint.get(mint) ?? [],
         })),
         tip: { time, nextTransactionIndex },
+        missingArchiveMints: missing.map(({ mint }) => mint),
       };
     },
     { isolationLevel: "repeatable read" },

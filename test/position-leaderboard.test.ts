@@ -5,6 +5,7 @@ import { InMemoryFollowRepository } from "../src/repositories/follow.repository"
 import type { PositionLeaderboardRepository } from "../src/repositories/position-leaderboard.repository";
 import { PositionsLeaderboardSchema } from "../src/schemas/social";
 import { demoAssetUrl } from "../src/services/demo-assets";
+import { positionEpisodes, valueEpisode } from "../src/services/position-episodes";
 import {
   PositionLeaderboardService,
   type PositionsLeaderboardFilter,
@@ -58,6 +59,7 @@ describe("GET /v1/leaderboard/positions on the seeded demo store", () => {
       expect(entry.token.imageUrl).toStartWith("https://");
       expect(entry.avgEntryMarketCapUsd).toBeGreaterThan(0);
       expect(entry.totalInvestedUsd).toBeGreaterThan(0);
+      expect(entry.realizedPnlUsd).toBeCloseTo(entry.realizedProceedsUsd - entry.totalInvestedUsd, 6);
       expect(entry.pnlPct).toBeCloseTo((100 * entry.realizedPnlUsd) / entry.totalInvestedUsd, 6);
       expect(entry.holdSeconds).toBe(entry.closedAt - entry.openedAt);
       expect(entry.thesis?.body).toStartWith(entry.token.symbol);
@@ -158,6 +160,7 @@ describe("PositionLeaderboardService", () => {
   const MINT = "Mint111111111111111111111111111111111111111";
   const trade = (userId: string, side: Trade["side"], usd: number, at: number, cap?: number): Trade => ({
     id: crypto.randomUUID(),
+    fillSequence: 0n,
     userId,
     mint: MINT,
     walletAddress: `${userId}-wallet`,
@@ -169,6 +172,9 @@ describe("PositionLeaderboardService", () => {
     marketCapUsd: cap === undefined ? null : String(cap),
     realizedPnlUsd: null,
     signature: crypto.randomUUID(),
+    slot: null,
+    transactionIndex: null,
+    eventIndex: null,
     executedAt: new Date(at),
     createdAt: new Date(at),
   });
@@ -225,6 +231,49 @@ describe("PositionLeaderboardService", () => {
     };
   }
   const query: PositionsLeaderboardFilter = { window: "all", limit: 25 };
+
+  it("keeps recorded exits before reentries and defers sells recorded before their opening buy", async () => {
+    const at = FIXED_NOW - HOUR;
+    const opening = trade("reentry", "buy", 100, at - HOUR);
+    const exit = { ...trade("reentry", "sell", 150, at), fillSequence: 1n };
+    const reentry = { ...trade("reentry", "buy", 200, at), fillSequence: 2n };
+    const newBuy = { ...trade("round-trip", "buy", 60, at), fillSequence: 4n };
+    const newSell = { ...trade("round-trip", "sell", 80, at), fillSequence: 3n };
+    const fills = [reentry, newSell, opening, newBuy, exit];
+    const episodes = positionEpisodes(fills.filter((fill) => fill.userId === "reentry"));
+    expect(episodes.map(({ fills }) => fills.map(({ id }) => id))).toEqual([
+      [opening.id, exit.id],
+      [reentry.id],
+    ]);
+    expect(valueEpisode(episodes[1]!, 30)).toMatchObject({
+      quantity: 10,
+      remainingCostBasisUsd: 200,
+      realizedPnlUsd: 0,
+    });
+    const { entries } = await setup(fills).service.leaderboard(query);
+    expect(entries.map(({ positionId, realizedPnlUsd }) => [positionId, realizedPnlUsd])).toEqual([
+      [opening.id, 50],
+      [newBuy.id, 20],
+    ]);
+  });
+
+  it("keeps a covered partial sale after its preceding top-up at the same time", async () => {
+    const at = FIXED_NOW - HOUR;
+    const opening = trade("top-up", "buy", 100, at - HOUR);
+    const topUp = { ...trade("top-up", "buy", 200, at), fillSequence: 1n };
+    const sell = { ...trade("top-up", "sell", 180, at), fillSequence: 2n };
+    const fills = [sell, opening, topUp];
+    const episodes = positionEpisodes(fills);
+    expect(episodes).toHaveLength(1);
+    expect(episodes[0]!.fills.map(({ id }) => id)).toEqual([opening.id, topUp.id, sell.id]);
+    expect(episodes[0]!.closedAt).toBeNull();
+    expect(valueEpisode(episodes[0]!, 30)).toMatchObject({
+      quantity: 10,
+      remainingCostBasisUsd: 150,
+      realizedPnlUsd: 30,
+    });
+    expect((await setup(fills).service.leaderboard(query)).entries).toEqual([]);
+  });
 
   it("ranks only closed positions by realized PnL", async () => {
     const { service } = setup([

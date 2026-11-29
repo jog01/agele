@@ -357,10 +357,16 @@
             ]
           },
           "totalHolders": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Market holder count, from the same stats as token detail"
+          },
+          "trackedHolders": {
+            "type": "integer",
+            "description": "Agele users with a positive indexed position in this token"
           },
           "top10Pct": {
-            "type": "number"
+            "type": "number",
+            "description": "Percentage of total supply held by the largest ten owners available in this scope, before filters and limit"
           },
           "holders": {
             "type": "array",
@@ -425,6 +431,7 @@
           "mint",
           "scope",
           "totalHolders",
+          "trackedHolders",
           "top10Pct",
           "holders",
           "updatedAt"
@@ -504,13 +511,26 @@
             "description": "Unix seconds"
           },
           "investedUsd": {
-            "type": "number"
+            "type": "number",
+            "description": "Sum of buys for this open position, before any sales"
           },
           "avgEntryMarketCapUsd": {
             "type": [
               "number",
               "null"
             ]
+          },
+          "valueUsd": {
+            "type": "number",
+            "description": "Current value of the Agele position; in all scope the outer valueUsd represents the market wallet"
+          },
+          "remainingCostBasisUsd": {
+            "type": "number",
+            "description": "Cost basis of the remaining position"
+          },
+          "realizedProceedsUsd": {
+            "type": "number",
+            "description": "Sale proceeds attributed to this position"
           },
           "realizedPnlUsd": {
             "type": "number"
@@ -530,6 +550,9 @@
           "firstBoughtAt",
           "investedUsd",
           "avgEntryMarketCapUsd",
+          "valueUsd",
+          "remainingCostBasisUsd",
+          "realizedProceedsUsd",
           "realizedPnlUsd",
           "unrealizedPnlUsd",
           "pnlUsd",
@@ -1363,6 +1386,14 @@
           "valueUsd": {
             "type": "number"
           },
+          "remainingCostBasisUsd": {
+            "type": "number",
+            "description": "Cost basis of the remaining position"
+          },
+          "realizedProceedsUsd": {
+            "type": "number",
+            "description": "Sale proceeds attributed to this position"
+          },
           "realizedPnlUsd": {
             "type": "number"
           },
@@ -1412,6 +1443,8 @@
           "priceUsd",
           "priceSinceFirstBuyPct",
           "valueUsd",
+          "remainingCostBasisUsd",
+          "realizedProceedsUsd",
           "realizedPnlUsd",
           "unrealizedPnlUsd",
           "fills"
@@ -2504,6 +2537,10 @@
             "type": "number",
             "description": "Sum of the position's buys in USD"
           },
+          "realizedProceedsUsd": {
+            "type": "number",
+            "description": "Sale proceeds for the closed position; subtract totalInvestedUsd to get realizedPnlUsd"
+          },
           "realizedPnlUsd": {
             "type": "number"
           },
@@ -2568,6 +2605,7 @@
           "trader",
           "token",
           "totalInvestedUsd",
+          "realizedProceedsUsd",
           "realizedPnlUsd",
           "pnlPct",
           "avgEntryMarketCapUsd",
@@ -3522,6 +3560,18 @@
                       "minLength": 1
                     },
                     "timestamp": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "slot": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "transactionIndex": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "eventIndex": {
                       "type": "integer",
                       "minimum": 0
                     },

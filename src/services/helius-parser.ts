@@ -10,6 +10,9 @@ export const EnhancedTransactionSchema = z
   .object({
     signature: z.string().min(1),
     timestamp: z.number().int().nonnegative(),
+    slot: z.number().int().nonnegative().optional(),
+    transactionIndex: z.number().int().nonnegative().optional(),
+    eventIndex: z.number().int().nonnegative().optional(),
     feePayer: z.string(),
     fee: z.number().int().nonnegative(),
     transactionError: z.unknown().optional(),
@@ -46,6 +49,9 @@ export interface ParsedTrade {
   wallet: string;
   signature: string;
   timestamp: number;
+  slot?: number;
+  transactionIndex?: number;
+  eventIndex?: number;
   mint: string;
   decimals: number;
   side: "buy" | "sell";
@@ -91,6 +97,9 @@ export function parseTrades(tx: EnhancedTransaction, linkedWallets: ReadonlySet<
       wallet,
       signature: tx.signature,
       timestamp: tx.timestamp,
+      ...(tx.slot !== undefined ? { slot: tx.slot } : {}),
+      ...(tx.transactionIndex !== undefined ? { transactionIndex: tx.transactionIndex } : {}),
+      ...(tx.eventIndex !== undefined ? { eventIndex: tx.eventIndex } : {}),
       mint,
       decimals: decimals.get(mint)!,
       side: delta > 0n ? "buy" : "sell",
