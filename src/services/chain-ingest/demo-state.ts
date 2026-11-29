@@ -84,13 +84,27 @@ export async function readDemoState(db: Db): Promise<DemoState | null> {
   return db.transaction(
     async (tx) => {
       const archive = demoLaunches();
-      const archiveMints = archive.map(({ mint }) => mint);
-      const present = await tx
-        .select({ mint: chainTokens.mint })
-        .from(chainTokens)
-        .where(and(eq(chainTokens.source, "demo"), inArray(chainTokens.mint, archiveMints)));
-      const presentMints = new Set(present.map(({ mint }) => mint));
-      const missing = archive.filter(({ mint }) => !presentMints.has(mint));
+      const creates = archive.map(({ mint, createSignature, createEventIndex }) => ({
+        mint,
+        signature: createSignature,
+        event_index: createEventIndex,
+      }));
+      const unseeded = await tx.execute<{ mint: string; legacy: boolean }>(sql`
+        select a.mint, c.mint is not null as legacy
+        from jsonb_to_recordset(${JSON.stringify(creates)}::jsonb)
+          as a(mint text, signature text, event_index bigint)
+        left join chain_tokens c on c.source = 'demo' and c.mint = a.mint
+        where c.mint is null or not exists (
+          select 1 from chain_events e
+          where e.source = 'demo' and e.signature = a.signature and e.event_index = a.event_index
+        )
+      `);
+      await clearDemoMarkets(
+        tx,
+        unseeded.filter(({ legacy }) => legacy).map(({ mint }) => mint),
+      );
+      const unseededMints = new Set(unseeded.map(({ mint }) => mint));
+      const missing = archive.filter(({ mint }) => unseededMints.has(mint));
       if (missing.length) {
         const receipts = missing.flatMap(({ createSignature, createEventIndex, trades }) => [
           [createSignature, createEventIndex],

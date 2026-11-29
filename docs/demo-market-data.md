@@ -91,7 +91,10 @@ and launches tokens from the separate metadata roster every ten minutes,
 skipping archived mints so their startup history is not erased by the cadence.
 Restarts resume persisted state and ingest archived launches missing from the
 demo database, even when unrelated simulated markets already exist. Startup
-does not retire markets in the current archive or touch live indexed rows.
+keeps demo markets that already have the archived CreateEvent receipt.
+For current archive mints without that receipt, it replaces any synthetic
+demo trades and candles with the real replay. It leaves live indexed rows
+alone.
 
 Production startup with the demo chain requires `DEMO_ASSET_ORIGIN` to be
 the public HTTPS API origin on both the API and feed processes.

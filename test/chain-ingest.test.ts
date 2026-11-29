@@ -345,13 +345,17 @@ describe("chain ingestion and indexed market data", () => {
     ]);
   });
 
-  it("seeds and restores only missing archived launches alongside persisted demo markets", async () => {
+  it("seeds missing launches and replaces legacy history alongside persisted demo markets", async () => {
     const sink = new IngestService(db, { publish() {} }, new DemoSolUsdPrice(), facts, () => time * 1000);
     const otherMint = newMint();
     const otherLaunch = launch(otherMint);
     await sink.ingest([otherLaunch, trade(otherLaunch, 1)]);
     const missing = demoLaunches()[1]!;
-    mints.push(missing.mint);
+    const legacy = demoLaunches()[2]!;
+    mints.push(missing.mint, legacy.mint);
+    const legacyLaunch = { ...launch(legacy.mint), metadataUri: demoMetadataUri(legacy) };
+    const legacyTrade = trade(legacyLaunch, 1);
+    await sink.ingest([legacyLaunch, legacyTrade]);
     const archivedSignatures = new Set(
       demoLaunches().flatMap(({ createSignature, trades }) => [
         createSignature,
@@ -376,15 +380,20 @@ describe("chain ingestion and indexed market data", () => {
       );
       return batch;
     };
-    const snapshot = () =>
+    const snapshot = (mint = missing.mint) =>
       db
         .select()
         .from(chainTrades)
-        .where(and(eq(chainTrades.source, "demo"), eq(chainTrades.mint, missing.mint)))
+        .where(and(eq(chainTrades.source, "demo"), eq(chainTrades.mint, mint)))
         .orderBy(asc(chainTrades.orderKey));
     const before = await readDemoState(db);
     expect(before?.markets.some(({ mint }) => mint === otherMint)).toBe(true);
     expect(before?.missingArchiveMints).toContain(missing.mint);
+    expect(before?.missingArchiveMints).toContain(legacy.mint);
+    expect(await snapshot(legacy.mint)).toEqual([]);
+    expect(
+      await db.$count(chainCandles, and(eq(chainCandles.source, "demo"), eq(chainCandles.mint, legacy.mint))),
+    ).toBe(0);
     const receipts = new Set<string>();
     try {
       const startup = await seed();
@@ -395,10 +404,17 @@ describe("chain ingestion and indexed market data", () => {
       expect(
         startup.find(({ mint, kind }) => mint === missing.mint && kind === "TokenLaunched"),
       ).toMatchObject({ signature: missing.createSignature, eventIndex: missing.createEventIndex });
+      expect(
+        startup.find(({ mint, kind }) => mint === legacy.mint && kind === "TokenLaunched"),
+      ).toMatchObject({ signature: legacy.createSignature, eventIndex: legacy.createEventIndex });
+      const replaced = await snapshot(legacy.mint);
+      expect(replaced.length).toBeGreaterThan(0);
+      expect(replaced.every(({ signature }) => archivedSignatures.has(signature))).toBe(true);
       const archived = await snapshot();
       expect(archived.length).toBeGreaterThan(0);
       expect(await seed()).toEqual([]);
       expect(await snapshot()).toEqual(archived);
+      expect(await snapshot(legacy.mint)).toEqual(replaced);
       await clearDemoMarkets(db, [missing.mint]);
       expect((await seed()).every(({ mint }) => mint === missing.mint)).toBe(true);
       expect(await snapshot()).toEqual(archived);
