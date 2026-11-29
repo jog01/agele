@@ -45,6 +45,7 @@ describe("social controller", () => {
       {
         wallet: expect.any(String),
         handle: "northstar",
+        verified: true,
         displayName: "Nora",
         avatarUrl: "https://api.dicebear.com/9.x/notionists/png?seed=northstar",
         source: "demo",

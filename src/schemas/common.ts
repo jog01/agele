@@ -1,5 +1,9 @@
 import { z } from "@hono/zod-openapi";
 
+export const traderVerification = {
+  verified: z.boolean().describe("Whether the trader has an Agele verification badge"),
+};
+
 export const ErrorSchema = z
   .object({
     error: z.object({

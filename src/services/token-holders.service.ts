@@ -154,6 +154,7 @@ export class TokenHoldersService {
           handle: user.handle,
           displayName: user.displayName,
           avatarUrl: user.avatarUrl,
+          verified: user.verified,
           avgHoldSeconds,
           source: user.seeded ? ("demo" as const) : ("indexed" as const),
         },

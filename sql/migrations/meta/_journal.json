@@ -120,6 +120,13 @@
       "when": 1795829634969,
       "tag": "0016_chain_candles_time",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1795941584312,
+      "tag": "0017_trader_verification",
+      "breakpoints": true
     }
   ]
 }

@@ -19,6 +19,20 @@ part of this check.
 Social content and reactions require verified Privy identity; anonymous readers can
 record thesis opens. Seeded accounts are not login identities.
 
+## Trader verification badge
+
+The backend stores the badge as `users.verified` (default `false`). This is separate from Privy authentication and is not writable via the public API. The demo seed marks Northstar and two other fictional traders as verified, including on existing demo stores after migration.
+
+```mermaid
+flowchart LR
+  A[PostgreSQL user verification] --> B[Trader search and public profile]
+  A --> C[Token holders and traders]
+  A --> D[Trader and position leaderboards]
+  A --> E[Feed authors and group members]
+```
+
+`verified` is a boolean on trader entries in `/v1/search`, trader profiles, token trader rows, enriched token holders, and both leaderboards. It is also present on trader-authored feed items, group members, and discussion comments. Feed system rows have no trader badge; holders not matched to an Agele trader still return `trader: null`. See [OpenAPI](../openapi.json) for the exact responses.
+
 ```mermaid
 erDiagram
     USERS ||--o{ FOLLOWS : follows

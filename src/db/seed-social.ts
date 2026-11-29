@@ -336,9 +336,17 @@ export async function seedSocialDemo(db: Db, now = Date.now()) {
     bio,
     avatarUrl: `https://api.dicebear.com/9.x/notionists/png?seed=${handle}`,
     demo: true,
+    verified: index % 4 === 0,
     createdAt: new Date((Math.floor(now / 1000) - 35 * day) * 1000),
   }));
-  await db.insert(users).values(profiles).onConflictDoNothing({ target: users.id });
+  await db
+    .insert(users)
+    .values(profiles)
+    .onConflictDoUpdate({
+      target: users.id,
+      set: { verified: sql`excluded.verified`, updatedAt: sql`${users.updatedAt}` },
+      setWhere: and(eq(users.demo, true), sql`${users.verified} is distinct from excluded.verified`),
+    });
   const [first] = await db
     .select({ createdAt: users.createdAt })
     .from(users)

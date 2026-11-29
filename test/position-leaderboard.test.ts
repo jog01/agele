@@ -199,6 +199,7 @@ describe("PositionLeaderboardService", () => {
           displayName: null,
           avatarUrl: null,
           demo: false,
+          verified: false,
           wallets: [`${id}-wallet`, `${id}-linked`],
         })),
       getTheses: async (ids) =>

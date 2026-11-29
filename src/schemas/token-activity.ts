@@ -1,4 +1,5 @@
 import { z } from "@hono/zod-openapi";
+import { traderVerification } from "./common";
 
 export const TokenPositionSchema = z
   .object({
@@ -24,6 +25,7 @@ export const TokenTraderSchema = z
   .object({
     wallet: z.string().nullable().describe("Primary wallet, or null if the user has none"),
     handle: z.string(),
+    ...traderVerification,
     buys: z.number().int(),
     sells: z.number().int(),
     volumeUsd: z.number(),
@@ -53,6 +55,7 @@ export const TokenHoldersQuery = z.object({
 
 export const HolderTraderSchema = z
   .object({
+    ...traderVerification,
     wallet: z.string().nullable(),
     handle: z.string().nullable(),
     displayName: z.string().nullable(),

@@ -1,5 +1,6 @@
 import { z } from "@hono/zod-openapi";
 import { isAddress } from "@solana/kit";
+import { traderVerification } from "./common";
 
 export const LeaderboardWindow = z.enum(["24h", "7d", "30d"]);
 
@@ -8,6 +9,7 @@ export const LeaderboardEntrySchema = z
     rank: z.number().int(),
     wallet: z.string(),
     handle: z.string(),
+    ...traderVerification,
     pnlUsd: z.number(),
     pnlPct: z.number(),
     volumeUsd: z.number(),
@@ -33,6 +35,7 @@ export const FeedEventType = z.enum([
   "new-listing",
 ]);
 const author = z.object({
+  ...traderVerification,
   handle: z.string(),
   avatarUrl: z.string().nullable(),
   source: Source,
@@ -45,7 +48,12 @@ const event = author.extend({
   position: Position,
   createdAt: z.number().int().openapi({ description: "Unix seconds" }),
 });
-const FeedMember = z.object({ wallet: z.string(), handle: z.string(), avatarUrl: z.string().nullable() });
+const FeedMember = z.object({
+  wallet: z.string(),
+  handle: z.string(),
+  avatarUrl: z.string().nullable(),
+  ...traderVerification,
+});
 const systemEvent = z.object({
   id: z.uuid(),
   mint: z.string(),
@@ -190,6 +198,7 @@ export const PositionsLeaderboardEntrySchema = z
     rank: z.number().int().positive().openapi({ description: "Rank among positions matching the filters" }),
     positionId: z.uuid().openapi({ description: "Opening fill ID; pass as positionId to position replay" }),
     trader: z.object({
+      ...traderVerification,
       wallet: z.string(),
       handle: z.string(),
       displayName: z.string().nullable(),

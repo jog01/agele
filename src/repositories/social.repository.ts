@@ -36,7 +36,7 @@ type FeedRow = Omit<CommentDto, "kind"> & {
   likeCount: number;
   viewerLiked: boolean;
   bio: string | null;
-  members: { wallet: string; handle: string; avatarUrl: string | null }[] | null;
+  members: { wallet: string; handle: string; avatarUrl: string | null; verified: boolean }[] | null;
 };
 
 const wallet = sql`coalesce(u.wallet_address, (
@@ -259,13 +259,13 @@ export class PgSocialRepository {
       )
       select page.*, ${seconds} as "createdAt", ${wallet} as wallet, ${handle} as handle,
         case when coalesce(page.demo, u.demo) then 'demo' else 'indexed' end as source,
-        u.avatar_url as "avatarUrl", u.bio, token.symbol, token.image_url as "imageUrl",
+        u.avatar_url as "avatarUrl", coalesce(u.verified, false) as verified, u.bio, token.symbol, token.image_url as "imageUrl",
         th.position_id as "positionId",
         case when page.kind = 'multi-user' then (
           select coalesce(jsonb_agg(jsonb_build_object('wallet', m.wallet, 'handle', m.handle,
-            'avatarUrl', m.avatar) order by m.at desc, m.wallet), '[]'::jsonb)
+            'avatarUrl', m.avatar, 'verified', m.verified) order by m.at desc, m.wallet), '[]'::jsonb)
           from (
-            select ${wallet} as wallet, ${handle} as handle, u.avatar_url as avatar, max(t.executed_at) as at
+            select ${wallet} as wallet, ${handle} as handle, u.avatar_url as avatar, u.verified, max(t.executed_at) as at
             from trades t join users u on u.id = t.user_id
             where t.mint = page.mint and t.side = page.side and ${groupAt} = page.at - interval '5 minutes'
               and ${wallet} is not null ${followed}
@@ -302,6 +302,7 @@ export class PgSocialRepository {
         handle,
         source,
         avatarUrl,
+        verified: row.verified,
         position,
         symbol,
         imageUrl,
@@ -384,7 +385,7 @@ export class PgSocialRepository {
       select p.id, p.mint, p.body, p.position, p.kind, p.thesis_id as "thesisId", p.parent_id as "parentId", p.pinned,
         p.discussion_key as "discussionKey", th.view_count::float8 as "viewCount",
         extract(epoch from ${postTime})::float8 as "createdAt",
-        ${wallet} as wallet, ${handle} as handle, ${source} as source, u.avatar_url as "avatarUrl",
+        ${wallet} as wallet, ${handle} as handle, ${source} as source, u.avatar_url as "avatarUrl", u.verified,
         token.symbol, token.image_url as "imageUrl",
         (select count(*)::int from social_reactions r where r.post_id = p.id) as likes,
         (select count(*)::int from comments replies where replies.parent_id = p.id) as "replyCount"

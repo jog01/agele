@@ -23,7 +23,13 @@ export class PgLeaderboardRepository {
   async getUsers(ids: string[]) {
     if (!ids.length) return [];
     return this.db
-      .select({ id: users.id, wallet: users.walletAddress, handle: users.handle, demo: users.demo })
+      .select({
+        id: users.id,
+        wallet: users.walletAddress,
+        handle: users.handle,
+        demo: users.demo,
+        verified: users.verified,
+      })
       .from(users)
       .where(inArray(users.id, ids));
   }
@@ -34,5 +40,7 @@ export interface LeaderboardRepository {
   getPositions(userId?: string): Promise<(Position & { seeded?: boolean })[]>;
   getUsers(
     ids: string[],
-  ): Promise<{ id: string; wallet: string | null; handle: string | null; demo?: boolean }[]>;
+  ): Promise<
+    { id: string; wallet: string | null; handle: string | null; demo?: boolean; verified: boolean }[]
+  >;
 }
