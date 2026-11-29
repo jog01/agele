@@ -30,12 +30,32 @@ async function generate(seed: number) {
 
 describe("demo chain simulator", () => {
   it("selects the simulator, demo price and local chain facts together", async () => {
-    const settings = loadEnv({ YELLOWSTONE_GRPC_URL: "https://yellowstone.example.com" });
+    const settings = loadEnv({});
     expect(settings.CHAIN_SOURCE).toBe("demo");
     const { source, solUsd, facts } = createChainIngest(settings);
     expect(source).toBeInstanceOf(DemoChainSimulator);
     expect(await solUsd.getSolUsd(now() / 1000)).toBe(new DemoSolUsdPrice().getSolUsd(now() / 1000));
     expect(await facts.blockTime((now() / 1000) * 3)).toBe(now() / 1000);
+  });
+
+  it("refuses startup with either half of the Yellowstone configuration missing", () => {
+    for (const settings of [
+      { YELLOWSTONE_GRPC_URL: "https://yellowstone.example.com" },
+      { YELLOWSTONE_GRPC_TOKEN: "test-key" },
+    ]) {
+      const result = Bun.spawnSync(
+        [
+          process.execPath,
+          "-e",
+          `import { loadEnv } from "./src/config/env"; loadEnv(${JSON.stringify(settings)});`,
+        ],
+        { env: { ...process.env, YELLOWSTONE_GRPC_URL: "", YELLOWSTONE_GRPC_TOKEN: "" } },
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString()).toContain(
+        "Set YELLOWSTONE_GRPC_URL and YELLOWSTONE_GRPC_TOKEN together",
+      );
+    }
   });
 
   it("selects Yellowstone, Jupiter and RPC together when both credentials are configured", () => {

@@ -1,7 +1,7 @@
 import { createRoute, OpenAPIHono, type RouteConfig, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
-import { env } from "../config/env";
+import { env, isDemoMode } from "../config/env";
 import { requireAuth } from "../middlewares/auth";
 import { DEMO_INBOX_USER_ID } from "../repositories/notification.repository";
 import { errorResponse } from "../schemas/common";
@@ -15,11 +15,11 @@ import type { AppEnv } from "../types";
 
 const prefix = "/me/notifications";
 export const demoNotificationViewerHeader = "X-Agele-Demo-Viewer";
-const demoMode = () => env.CHAIN_SOURCE === "demo" && env.MARKET_DATA_PROVIDER === "indexed";
 const notificationAuth = createMiddleware<AppEnv>(async (c, next) => {
   if (
     c.req.header("authorization") === undefined &&
-    demoMode() &&
+    isDemoMode() &&
+    (env.NODE_ENV !== "production" || env.DEMO_KEYLESS_NOTIFICATIONS) &&
     c.req.header(demoNotificationViewerHeader) === "1"
   ) {
     await next();
@@ -101,7 +101,7 @@ async function inboxUser(c: Context<AppEnv>) {
   const claims = c.get("auth");
   const userId = claims ? (await users.ensureUser(claims)).id : DEMO_INBOX_USER_ID;
   c.header("Cache-Control", "private, no-store");
-  return { notifications, userId, demo: demoMode(), demoOnly: !claims };
+  return { notifications, userId, demo: isDemoMode(), demoOnly: !claims };
 }
 
 export const notificationsController = new OpenAPIHono<AppEnv>()

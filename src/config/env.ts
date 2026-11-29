@@ -5,6 +5,10 @@ const boolish = z.enum(["true", "false", "1", "0"]).transform((v) => v === "true
 const EnvSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    DEMO_KEYLESS_NOTIFICATIONS: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
     WS_PORT: z.coerce.number().int().positive().default(4001),
     PORT: z.coerce.number().int().positive().default(4000),
     LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
@@ -68,6 +72,10 @@ const EnvSchema = z
     message: "Helius indexing requires MARKET_DATA_PROVIDER=live",
     path: ["MARKET_DATA_PROVIDER"],
   })
+  .refine((v) => Boolean(v.YELLOWSTONE_GRPC_URL) === Boolean(v.YELLOWSTONE_GRPC_TOKEN), {
+    message: "Set YELLOWSTONE_GRPC_URL and YELLOWSTONE_GRPC_TOKEN together",
+    path: ["YELLOWSTONE_GRPC_URL"],
+  })
   .transform((v) => ({
     ...v,
     CHAIN_SOURCE:
@@ -88,3 +96,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
 }
 
 export const env = loadEnv();
+
+export function isDemoMode() {
+  return env.CHAIN_SOURCE === "demo" && env.MARKET_DATA_PROVIDER === "indexed";
+}

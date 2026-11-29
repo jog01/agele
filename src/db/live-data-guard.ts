@@ -1,9 +1,9 @@
 import { sql } from "drizzle-orm";
-import { env } from "../config/env";
+import { isDemoMode } from "../config/env";
 import { type Db, getDb } from "./client";
 
 export async function guardLiveStartup() {
-  if (env.CHAIN_SOURCE === "solana" || env.MARKET_DATA_PROVIDER === "live") {
+  if (!isDemoMode()) {
     await assertLiveDatabase(getDb());
   }
 }
