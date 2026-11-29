@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { getBase58Decoder } from "@solana/kit";
-import { and, asc, eq, gte, inArray, isNull, like, sql } from "drizzle-orm";
+import { and, asc, eq, gte, isNull, like, sql } from "drizzle-orm";
 import { decimal, divide, formatDecimal, multiply } from "../lib/decimal";
 import {
   comments,
@@ -308,43 +308,6 @@ async function repriceDemoFills(db: Db, userId: string) {
   });
 }
 
-async function upgradeDemoFill(
-  db: Db,
-  fill: { userId: string; signature: string; mint: string; timestamp: number },
-  priorTimestamps: number[],
-) {
-  await db.transaction(async (tx) => {
-    const [profile] = await tx
-      .select({ id: users.id })
-      .from(users)
-      .where(and(eq(users.id, fill.userId), eq(users.demo, true)))
-      .for("update");
-    if (!profile) return;
-    const [legacy] = await tx
-      .select()
-      .from(trades)
-      .where(
-        and(
-          eq(trades.userId, fill.userId),
-          eq(trades.signature, fill.signature),
-          eq(trades.mint, fill.mint),
-          inArray(
-            trades.executedAt,
-            priorTimestamps.map((time) => new Date(time * 1000)),
-          ),
-        ),
-      );
-    if (!legacy) return;
-    await tx
-      .update(trades)
-      .set({
-        executedAt: new Date(fill.timestamp * 1000),
-        solPriceUsd: null,
-      })
-      .where(eq(trades.id, legacy.id));
-  });
-}
-
 export async function seedSocialDemo(db: Db, now = Date.now()) {
   const profiles = traders.map(([handle, displayName, bio], index) => ({
     id: seedId(0, index),
@@ -407,18 +370,7 @@ export async function seedSocialDemo(db: Db, now = Date.now()) {
           (leg === 0 ? milestone?.openedAt : leg === 1 ? milestone?.closedAt : undefined) ??
           anchor - age - (index % mints.length) * 60,
       };
-      const stored = await recordFill(repository, fill);
-      const correction = (index - (index % mints.length)) * 60;
-      const priorTimestamps = [
-        ...new Set([
-          anchor - age - index * 60,
-          anchor - age - (index % mints.length) * 60,
-          fill.timestamp - correction,
-        ]),
-      ].filter((time) => time !== fill.timestamp);
-      if (!stored && priorTimestamps.length) {
-        await upgradeDemoFill(db, fill, priorTimestamps);
-      }
+      await recordFill(repository, fill);
     }
     const extra = index < 8 ? metadata[index - 4] : undefined;
     if (extra) {

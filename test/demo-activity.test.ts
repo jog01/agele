@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { and, eq, like, lte } from "drizzle-orm";
+import { and, eq, inArray, like, lte } from "drizzle-orm";
 import { getDb } from "../src/db/client";
 import { seedDemoActivity, seedSocialDemo } from "../src/db/seed-social";
 import { portfolioSnapshots, publicPortfolioHourly, trades, users } from "../src/models";
 import { InMemoryFollowRepository } from "../src/repositories/follow.repository";
 import { PgPositionLeaderboardRepository } from "../src/repositories/position-leaderboard.repository";
+import { PgSocialRepository } from "../src/repositories/social.repository";
 import { demoPrice } from "../src/services/market-data/demo-replay";
 import { PositionLeaderboardService } from "../src/services/position-leaderboard.service";
 import { socialDemoFixture } from "./helpers";
@@ -60,6 +61,30 @@ describe("seedDemoActivity on a demo store seeded ten days ago", () => {
     const day = await board(later).leaderboard({ window: "24h", limit: 100 });
     expect(day.entries.length).toBeGreaterThanOrEqual(10);
     expect(day.entries.every((entry) => entry.closedAt * 1000 >= now)).toBe(true);
+  });
+
+  it("keeps an existing demo WIF discussion's five-minute bucket reachable on upgrade", async () => {
+    const [baseline] = await db.select().from(trades).where(eq(trades.signature, "demo:northstar:0"));
+    const ids = ["demo:tapereader:0", "demo:candlejournal:0"];
+    const pair = await db.select().from(trades).where(inArray(trades.signature, ids));
+    expect(pair).toHaveLength(2);
+    const at = baseline!.executedAt.getTime() - 3 * 60_000;
+    const target = {
+      kind: "multi-user",
+      mint: pair[0]!.mint,
+      side: "buy",
+      bucket: Math.floor(at / 300_000) * 300,
+    } as const;
+    await db
+      .update(trades)
+      .set({ executedAt: new Date(at), solPriceUsd: null })
+      .where(inArray(trades.signature, ids));
+    const repository = new PgSocialRepository(db);
+    expect(await repository.discussionMint(target)).toBe(target.mint);
+    await seedSocialDemo(db, now);
+    expect(await repository.discussionMint(target)).toBe(target.mint);
+    const after = await db.select().from(trades).where(inArray(trades.signature, ids));
+    expect(after.map((fill) => fill.executedAt.getTime())).toEqual([at, at]);
   });
 
   it("recomputes both old daily and hourly USD snapshots from replay, without touching live history", async () => {
