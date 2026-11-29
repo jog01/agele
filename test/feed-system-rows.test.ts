@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
+import { env } from "../src/config/env";
 import { getDb } from "../src/db/client";
 import { chainCandles, chainEvents, chainTokens, chainTrades, users } from "../src/models";
 import { PgSocialRepository } from "../src/repositories/social.repository";
@@ -21,8 +22,8 @@ const ingested: ChainEvent[] = [];
 const market = createMarketDataProvider();
 const app = testApp({ market, tokens: new TokenService(market) });
 
-async function feed(query: string) {
-  const res = await app.request(`/v1/feed?${query}`);
+async function feed(query: string, client = app) {
+  const res = await client.request(`/v1/feed?${query}`);
   expect(res.status).toBe(200);
   return FeedSchema.parse(await res.json());
 }
@@ -120,48 +121,56 @@ describe("feed system rows", () => {
     }
   });
 
-  it("emits a known recorded large-cap spike at the replay window end", async () => {
-    const mint = "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn";
-    const end = Date.parse("2026-12-01T03:30:00Z");
-    const clock = spyOn(Date, "now").mockReturnValue(end - 1);
-    try {
-      const readSpikes = async () => (await feed(`types=price-spike&mint=${mint}`)).items;
-      expect((await readSpikes()).some((row) => row.createdAt === end / 1000)).toBe(false);
-      clock.mockReturnValue(end);
-      const [spike] = await readSpikes();
-      if (spike?.kind !== "price-spike") throw new Error("Missing recorded price spike");
+  it.each(["indexed", "live"] as const)(
+    "emits a known recorded large-cap spike with %s trending",
+    async (provider) => {
+      const mint = "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn";
+      const end = Date.parse("2026-12-01T03:30:00Z");
+      const clock = spyOn(Date, "now").mockReturnValue(end - 1);
+      const originalProvider = env.MARKET_DATA_PROVIDER;
+      try {
+        env.MARKET_DATA_PROVIDER = provider;
+        const market = createMarketDataProvider();
+        const client = testApp({ market, tokens: new TokenService(market) });
+        const readSpikes = async () => (await feed(`types=price-spike&mint=${mint}`, client)).items;
+        expect((await readSpikes()).some((row) => row.createdAt === end / 1000)).toBe(false);
+        clock.mockReturnValue(end);
+        const [spike] = await readSpikes();
+        if (spike?.kind !== "price-spike") throw new Error("Missing recorded price spike");
 
-      const token = await app.request(`/v1/tokens/${mint}`);
-      expect(token.status).toBe(200);
-      const { name, symbol, imageUrl } = TokenSchema.parse(await token.json());
-      expect(imageUrl).not.toBeNull();
-      expect(imageUrl).not.toContain("dicebear");
-      expect(spike).toMatchObject({
-        mint,
-        name,
-        symbol,
-        imageUrl,
-        createdAt: end / 1000,
-        windowSeconds: 900,
-      });
+        const token = await client.request(`/v1/tokens/${mint}`);
+        expect(token.status).toBe(200);
+        const { name, symbol, imageUrl } = TokenSchema.parse(await token.json());
+        expect(imageUrl).not.toBeNull();
+        expect(imageUrl).not.toContain("dicebear");
+        expect(spike).toMatchObject({
+          mint,
+          name,
+          symbol,
+          imageUrl,
+          createdAt: end / 1000,
+          windowSeconds: 900,
+        });
 
-      const chart = await app.request(`/v1/tokens/${mint}/candles?interval=1m&limit=16`);
-      expect(chart.status).toBe(200);
-      const { candles } = z.object({ candles: z.array(CandleSchema) }).parse(await chart.json());
-      const window = candles.filter((bar) => bar.time >= end / 1000 - 900 && bar.time < end / 1000);
-      expect(window).toHaveLength(15);
-      const close = window.at(-1)!.close;
-      expect(spike.priceUsd).toBe(close);
-      expect(spike.priceChangePct).toBeCloseTo((close / window[0]!.open - 1) * 100, 8);
-      expect(spike.priceChangePct).toBeCloseTo(6.392359, 5);
-      expect(spike.volumeUsd).toBeCloseTo(
-        window.reduce((total, bar) => total + bar.volume, 0),
-        5,
-      );
-    } finally {
-      clock.mockRestore();
-    }
-  });
+        const chart = await client.request(`/v1/tokens/${mint}/candles?interval=1m&limit=16`);
+        expect(chart.status).toBe(200);
+        const { candles } = z.object({ candles: z.array(CandleSchema) }).parse(await chart.json());
+        const window = candles.filter((bar) => bar.time >= end / 1000 - 900 && bar.time < end / 1000);
+        expect(window).toHaveLength(15);
+        const close = window.at(-1)!.close;
+        expect(spike.priceUsd).toBe(close);
+        expect(spike.priceChangePct).toBeCloseTo((close / window[0]!.open - 1) * 100, 8);
+        expect(spike.priceChangePct).toBeCloseTo(6.392359, 5);
+        expect(spike.volumeUsd).toBeCloseTo(
+          window.reduce((total, bar) => total + bar.volume, 0),
+          5,
+        );
+      } finally {
+        env.MARKET_DATA_PROVIDER = originalProvider;
+        clock.mockRestore();
+      }
+    },
+  );
 
   it("applies both cap tiers to live candles using the window close", async () => {
     const bucket = Math.floor(Date.now() / 900_000) * 900 - 900;

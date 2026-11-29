@@ -121,8 +121,7 @@ export class PgSocialRepository {
     const after = (time: ReturnType<typeof sql>, id: ReturnType<typeof sql>) =>
       cursor ? sql`and (${time}, ${id}) < (${cursor.createdAt}::bigint, ${cursor.id}::uuid)` : sql.empty();
     const enabled = (type: string) => (types.includes(type) ? sql.empty() : sql`and false`);
-    const withReplay =
-      this.chainSource === "demo" && env.MARKET_DATA_PROVIDER === "indexed" && types.includes("price-spike");
+    const withReplay = this.chainSource === "demo" && types.includes("price-spike");
     if (withReplay) {
       replay ??= replaySpikeWindows(spikeWindow, env.PRICE_SPIKE_LARGE_CAP_MIN_PCT, spikeMinVolumeUsd);
     }
