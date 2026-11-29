@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { address } from "@solana/kit";
 import { and, eq, inArray, like, lte } from "drizzle-orm";
 import { getDb } from "../src/db/client";
 import { seedDemoActivity, seedSocialDemo } from "../src/db/seed-social";
@@ -71,7 +72,7 @@ describe("seedDemoActivity on a demo store seeded ten days ago", () => {
     const at = baseline!.executedAt.getTime() - 3 * 60_000;
     const target = {
       kind: "multi-user",
-      mint: pair[0]!.mint,
+      mint: address(pair[0]!.mint),
       side: "buy",
       bucket: Math.floor(at / 300_000) * 300,
     } as const;

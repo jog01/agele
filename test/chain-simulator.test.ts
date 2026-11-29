@@ -46,7 +46,7 @@ describe("demo chain simulator", () => {
     const mint = MockMarketDataProvider.mints[1]!;
     const end = Date.parse("2026-11-29T00:04:59Z") / 1000;
     const [bucket] = demoCandles(mint, "5m", 1, end);
-    expect(bucket!.close).toBe(demoPrice(mint, end));
+    expect(bucket!.close).toBe(demoPrice(mint, end)!);
   });
 
   it("selects the simulator, demo price and local chain facts together", async () => {
