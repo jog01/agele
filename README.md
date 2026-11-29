@@ -137,6 +137,9 @@ trending, trades, holders and candles read from the shared chain ingest store.
 `GET /v1/pulse?limit=30` gives the New, Final stretch and Migrated lanes;
 `GET /v1/tokens/search?q=` finds a mint or symbol/name prefix.
 
+Demo mode replays recorded SOL and seeded-token OHLCV behind the same APIs.
+See [demo market data](docs/demo-market-data.md) for the data sources and how to refresh the fixtures.
+
 Unindexed mints use Jupiter Tokens V2 and Price V3, Solana RPC for holders, and
 Birdeye for candles/trades. Jupiter uses `lite-api.jup.ag` without a key and
 `api.jup.ag` with one; Birdeye history needs `BIRDEYE_API_KEY`. Setting

@@ -1,10 +1,13 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { getBase58Decoder } from "@solana/kit";
-import { asc, inArray, like } from "drizzle-orm";
+import { asc, eq, inArray, like } from "drizzle-orm";
 import { getDb } from "../src/db/client";
 import { AppError } from "../src/lib/errors";
+import { trades, users } from "../src/models";
 import { chainCandles, chainEvents, chainTokens, chainTrades } from "../src/models/chain";
-import { PulseEventSchema, PulseSchema, TokenSchema } from "../src/schemas/token";
+import { FeedSchema } from "../src/schemas/social";
+import { CandleSchema, PulseEventSchema, PulseSchema, TokenSchema } from "../src/schemas/token";
+import { TraderPositionSchema, TraderProfileSchema } from "../src/schemas/trader";
 import { demoMetadataUri, demoTokenImage } from "../src/services/chain-ingest/demo-metadata";
 import { readDemoState } from "../src/services/chain-ingest/demo-state";
 import type { ChainEvent, EventRef } from "../src/services/chain-ingest/events";
@@ -15,7 +18,7 @@ import { IndexedMarketDataProvider } from "../src/services/market-data/indexed.p
 import { LiveMarketDataProvider } from "../src/services/market-data/live.provider";
 import { MockMarketDataProvider } from "../src/services/market-data/mock.provider";
 import { TokenService } from "../src/services/token.service";
-import { SOL, testApp } from "./helpers";
+import { SOL, socialDemoFixture, testApp } from "./helpers";
 
 const db = getDb();
 const prefix = `chain-test-${crypto.randomUUID()}`;
@@ -321,27 +324,85 @@ describe("chain ingestion and indexed market data", () => {
     const app = testApp({ tokens: new TokenService(indexed) });
     const response = await app.request(`/v1/tokens/${SOL}/candles?interval=5m&limit=2`);
     expect(response.status).toBe(200);
-    const prices = Array.from({ length: 5 }, (_, i) => solUsd.getSolUsd(time - 300 + i * 60));
-    expect(await response.json()).toEqual({
+    expect(await response.json()).toMatchObject({
       candles: [
         {
           time: time - 300,
-          open: expect.closeTo(prices[0]!, 10),
-          high: expect.closeTo(Math.max(...prices), 10),
-          low: expect.closeTo(Math.min(...prices), 10),
-          close: expect.closeTo(prices[4]!, 10),
-          volume: 0,
+          close: solUsd.getSolUsd(time - 60),
+          volume: expect.any(Number),
         },
         {
           time,
-          open: expect.closeTo(solUsd.getSolUsd(time), 10),
-          high: expect.closeTo(Math.max(solUsd.getSolUsd(time), solUsd.getSolUsd(time + 60)), 10),
-          low: expect.closeTo(Math.min(solUsd.getSolUsd(time), solUsd.getSolUsd(time + 60)), 10),
-          close: expect.closeTo(solUsd.getSolUsd(time + 60), 10),
-          volume: 0,
+          close: solUsd.getSolUsd(time + 60),
+          volume: expect.any(Number),
         },
       ],
     });
+  });
+
+  it("uses the same recorded SOL quote for chart, search, feed, portfolio, replay and SOL trades", async () => {
+    const fixture = socialDemoFixture(time * 1000);
+    await fixture.setUp();
+    try {
+      const fillSignature = "demo:northstar:4";
+      const [seed] = await db
+        .select({ fill: trades, wallet: users.walletAddress })
+        .from(trades)
+        .innerJoin(users, eq(trades.userId, users.id))
+        .where(eq(trades.signature, fillSignature));
+      const { fill, wallet } = seed!;
+      const second = Math.floor(fill.executedAt.getTime() / 1000);
+      const now = () => second * 1000;
+      const recorded = new MockMarketDataProvider(now);
+      const solUsd = new DemoSolUsdPrice();
+      const indexed = new IndexedMarketDataProvider(db, {
+        source: "demo",
+        solUsd,
+        upstream: recorded,
+        recorded,
+        now,
+      });
+      const app = testApp({ market: indexed, tokens: new TokenService(indexed) });
+      const json = async (path: string) => {
+        const response = await app.request(`/v1${path}`);
+        expect(response.status).toBe(200);
+        return response.json();
+      };
+      const issuer = launch(newMint());
+      const sink = new IngestService(db, { publish() {} }, solUsd, facts, now);
+      await sink.ingest([issuer, trade(issuer, 1, 7000, 1_000_000_000, "buy", second - time)]);
+      const [rawDetail, rawChart, rawSearch, rawFeed, rawProfile, rawReplay, chainFills] = await Promise.all([
+        json(`/tokens/${SOL}`),
+        json(`/tokens/${SOL}/candles?interval=5m&limit=1`),
+        json("/search?q=wrapped"),
+        json(`/feed?wallet=${wallet}&mint=${SOL}&types=bought,increased&limit=30`),
+        json(`/traders/${wallet}`),
+        json(`/traders/${wallet}/positions/${SOL}`),
+        indexed.getRecentTrades(issuer.mint, 1),
+      ]);
+      const detail = TokenSchema.parse(rawDetail);
+      const chart = CandleSchema.array().parse((rawChart as { candles: unknown }).candles);
+      const search = TokenSchema.array().parse((rawSearch as { tokens: unknown }).tokens);
+      const feed = FeedSchema.parse(rawFeed);
+      const profile = TraderProfileSchema.parse(rawProfile);
+      const replay = TraderPositionSchema.parse(rawReplay);
+      const price = solUsd.getSolUsd(second);
+      const feedFill = feed.items.find((item) => item.kind === "trade" && item.id === fill.id);
+      expect(detail.priceUsd).toBe(price);
+      expect(chart[0]?.close).toBe(price);
+      expect(search[0]?.priceUsd).toBe(price);
+      expect(profile.positions.find((position) => position.mint === SOL)?.priceUsd).toBe(price);
+      expect(replay.priceUsd).toBe(price);
+      expect(replay.fills).toContainEqual(
+        expect.objectContaining({ signature: fillSignature, priceUsd: price }),
+      );
+      if (feedFill?.kind !== "trade") throw new Error("Expected seeded SOL fill in the feed");
+      expect(feedFill.amountUsd / feedFill.tokenAmount).toBeCloseTo(price, 10);
+      expect(Number(fill.solPriceUsd)).toBe(price);
+      expect(chainFills[0]?.amountUsd).toBe(price);
+    } finally {
+      await fixture.tearDown();
+    }
   });
 
   it("preserves the upstream name when searching for the Wrapped SOL prefix", async () => {

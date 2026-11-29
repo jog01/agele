@@ -178,7 +178,7 @@ describe("demo chain simulator", () => {
     expect(curve.buy(1_000_000_000n)?.tokens).toBeGreaterThan(0n);
   });
 
-  it("does not emit after an already-aborted signal and supplies a repeatable SOL/USD walk", async () => {
+  it("does not emit after an already-aborted signal and replays repeatable SOL/USD history", async () => {
     let called = false;
     await new DemoChainSimulator().run(
       {
@@ -189,12 +189,20 @@ describe("demo chain simulator", () => {
       AbortSignal.abort(),
     );
     expect(called).toBe(false);
-    const walk = new DemoSolUsdPrice();
-    const quote = walk.getSolUsd(now() / 1000);
-    expect(quote).toBeGreaterThan(170);
-    expect(quote).toBeLessThan(190);
+    const replay = new DemoSolUsdPrice();
+    const quote = replay.getSolUsd(now() / 1000);
+    expect(quote).toBeGreaterThan(0);
     expect(quote).toBe(new DemoSolUsdPrice().getSolUsd(now() / 1000));
-    expect(quote).not.toBe(walk.getSolUsd(now() / 1000 + 120));
+    expect(quote).not.toBe(replay.getSolUsd(now() / 1000 + 120));
+  });
+
+  it("joins the forward and reverse SOL history without a discontinuous open", () => {
+    const replay = new DemoSolUsdPrice();
+    const turn = Date.UTC(2026, 10, 29) / 1000;
+    const [before, after] = replay.getCandles("1m", 2, turn);
+    expect(before!.close).toBe(after!.open);
+    expect(before!.volume).toBe(after!.volume);
+    expect(replay.getSolUsd(turn)).toBe(replay.getSolUsd(turn + 62 * 86_400));
   });
 
   it("bounds SOL candle history and refreshes the forming candle when the minute changes", () => {
