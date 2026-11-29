@@ -80,6 +80,35 @@ afterAll(async () => {
 });
 
 describe("feed system rows", () => {
+  it("separates SOL market holders from Agele-tracked positions and measures coverage against supply", async () => {
+    const mint = MockMarketDataProvider.mints[0]!;
+    const sol = await app.request(`/v1/tokens/${mint}`);
+    const token = TokenSchema.parse(await sol.json());
+    expect(token.holders).toBeGreaterThan(1_000_000);
+    for (const scope of ["all", "traders"]) {
+      const url = `/v1/tokens/${mint}/holders?scope=${scope}`;
+      const res = await app.request(url);
+      expect(res.status).toBe(200);
+      const { totalHolders, trackedHolders, top10Pct, holders } = TokenHolderListSchema.parse(
+        await res.json(),
+      );
+      expect(totalHolders).toBe(token.holders);
+      expect(trackedHolders).toBe(holders.length);
+      expect(trackedHolders).toBeGreaterThan(0);
+      const supply = token.marketCapUsd / token.priceUsd;
+      expect(top10Pct).toBeCloseTo(
+        holders.slice(0, 10).reduce((sum, row) => sum + (100 * row.amount) / supply, 0),
+        10,
+      );
+      const limited = await app.request(url + "&limit=1");
+      expect(TokenHolderListSchema.parse(await limited.json())).toMatchObject({
+        totalHolders,
+        trackedHolders,
+        top10Pct,
+      });
+    }
+  });
+
   it("serves full candle snapshots for every demo market at every chart interval", async () => {
     const response = await app.request("/v1/tokens/trending?limit=50");
     expect(response.status).toBe(200);

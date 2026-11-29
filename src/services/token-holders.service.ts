@@ -34,9 +34,10 @@ export class TokenHoldersService {
     if (options.followingOnly && !viewerId) throw unauthorized("Sign in to filter holders you follow");
     const token = await this.market.getToken(mint);
     if (!token) throw notFound("Token");
-    const [snapshot, followed] = await Promise.all([
+    const [snapshot, followed, trackedHolders] = await Promise.all([
       this.market.getHolders(mint, 50),
       viewerId ? this.follows.listWallets(viewerId) : Promise.resolve(undefined),
+      this.repository.countTrackedHolders(mint),
     ]);
     const followedSet = new Set(followed ?? []);
     const users =
@@ -101,8 +102,12 @@ export class TokenHoldersService {
     return {
       mint,
       scope: options.scope,
-      totalHolders: snapshot.totalHolders,
-      top10Pct: snapshot.top10Pct,
+      totalHolders: token.holders,
+      trackedHolders,
+      top10Pct:
+        options.scope === "all"
+          ? snapshot.top10Pct
+          : rows.slice(0, 10).reduce((sum, holder) => sum + holder.pctSupply, 0),
       holders,
       updatedAt: snapshot.updatedAt,
     };

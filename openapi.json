@@ -357,10 +357,16 @@
             ]
           },
           "totalHolders": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Market holder count, from the same stats as token detail"
+          },
+          "trackedHolders": {
+            "type": "integer",
+            "description": "Agele users with a positive indexed position in this token"
           },
           "top10Pct": {
-            "type": "number"
+            "type": "number",
+            "description": "Percentage of total supply held by the largest ten owners available in this scope, before filters and limit"
           },
           "holders": {
             "type": "array",
@@ -425,6 +431,7 @@
           "mint",
           "scope",
           "totalHolders",
+          "trackedHolders",
           "top10Pct",
           "holders",
           "updatedAt"

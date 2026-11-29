@@ -348,8 +348,8 @@ export class IndexedMarketDataProvider implements MarketDataProvider {
   async getHolders(mint: string, limit: number): Promise<TokenHoldersDto> {
     const recorded = await this.options.recorded?.getToken(mint);
     if (this.options.source === "demo" && recorded) {
-      const rows = await this.db.execute<{ wallet: string; quantity: string; total: number }>(sql`
-        select u.wallet_address as wallet, p.quantity, count(*) over ()::int as total
+      const rows = await this.db.execute<{ wallet: string; quantity: string }>(sql`
+        select u.wallet_address as wallet, p.quantity
         from positions p join users u on u.id = p.user_id
         where p.mint = ${mint} and p.quantity > 0 and u.demo and u.wallet_address is not null
         order by p.quantity desc, u.wallet_address limit ${Math.max(limit, 10)}
@@ -367,7 +367,7 @@ export class IndexedMarketDataProvider implements MarketDataProvider {
       });
       return {
         mint,
-        totalHolders: rows[0]?.total ?? 0,
+        totalHolders: recorded.holders,
         top10Pct: holders.slice(0, 10).reduce((sum, holder) => sum + holder.pctSupply, 0),
         holders: holders.slice(0, limit),
         updatedAt: this.seconds(),

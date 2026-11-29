@@ -95,8 +95,13 @@ export const TokenHolderListSchema = z
   .object({
     mint: z.string(),
     scope: z.enum(["all", "traders"]),
-    totalHolders: z.number().int(),
-    top10Pct: z.number(),
+    totalHolders: z.number().int().describe("Market holder count, from the same stats as token detail"),
+    trackedHolders: z.number().int().describe("Agele users with a positive indexed position in this token"),
+    top10Pct: z
+      .number()
+      .describe(
+        "Percentage of total supply held by the largest ten owners available in this scope, before filters and limit",
+      ),
     holders: z.array(
       z.object({
         rank: z.number().int().describe("Rank within the unfiltered list for this scope"),
