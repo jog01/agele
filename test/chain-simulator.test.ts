@@ -31,6 +31,17 @@ async function generate(seed: number) {
 }
 
 describe("demo chain simulator", () => {
+  it("keeps replay trade IDs and values stable when the requested window moves", async () => {
+    let clock = 1_800_000_000_000;
+    const market = new MockMarketDataProvider(() => clock);
+    const mint = MockMarketDataProvider.mints[0]!;
+    const before = await market.getRecentTrades(mint, 4);
+    clock += 1_000;
+    expect(await market.getRecentTrades(mint, 4)).toEqual(before);
+    clock += 6_000;
+    expect((await market.getRecentTrades(mint, 4)).slice(1)).toEqual(before.slice(0, 3));
+  });
+
   it("closes reverse replay buckets at their last visible minute quote", () => {
     const mint = MockMarketDataProvider.mints[1]!;
     const end = Date.parse("2026-11-29T00:04:59Z") / 1000;

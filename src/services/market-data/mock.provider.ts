@@ -103,17 +103,15 @@ export class MockMarketDataProvider implements MarketDataProvider {
   async getRecentTrades(mint: string, limit: number) {
     const seed = SEEDS.find((s) => s.mint === mint);
     if (!seed) return [];
-    const nowSec = Math.floor(this.now() / 1000);
+    const step = 7;
+    const latest = Math.floor(this.now() / (1000 * step)) * step;
     const trades: TradeDto[] = [];
-    for (let i = 0; i < limit; i++) trades.push(this.tradeAt(seed, nowSec - i * 7, i));
+    for (let i = 0; i < limit; i++) trades.push(this.tradeAt(seed, latest - i * step));
     return trades;
   }
 
-  /** One synthetic trade for the live feed. */
-  tradeAt(seed: Seed | string, time: number, salt = 0): TradeDto {
-    const s = typeof seed === "string" ? SEEDS.find((x) => x.mint === seed) : seed;
-    if (!s) throw new Error(`unknown mint ${seed}`);
-    const rand = mulberry32(hash(`${s.mint}:${time}:${salt}`));
+  private tradeAt(s: Seed, time: number): TradeDto {
+    const rand = mulberry32(hash(`${s.mint}:${time}`));
     const price = demoPrice(s.mint, time)!;
     const amountUsd = Math.round(demoTradeSize(s.mint, rand()) * 100) / 100;
     const trader = Array.from(
@@ -121,7 +119,7 @@ export class MockMarketDataProvider implements MarketDataProvider {
       () => TRADER_ALPHABET[Math.floor(rand() * TRADER_ALPHABET.length)],
     ).join("");
     return {
-      signature: `mock${hash(`${s.mint}${time}${salt}`).toString(36)}${Math.floor(rand() * 1e9).toString(36)}`,
+      signature: `mock:${s.mint}:${time}`,
       mint: s.mint,
       side: rand() > 0.45 ? "buy" : "sell",
       trader,
