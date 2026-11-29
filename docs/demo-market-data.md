@@ -57,9 +57,10 @@ a UTC-derived offset and advancing every ten demo minutes after startup. It
 resumes after the last persisted launch on restart and eventually loops; a
 mint that comes around again starts a new simulated curve and replaces its
 old demo chain history. This is a replay of real identities, not a record of
-those tokens' real trades. Demo startup retires the old generated markets and
-their simulator trades and candles and clears the old image from matching
-metadata cache entries without touching live indexed rows.
+those tokens' real trades. Demo startup retires old generated markets and
+markets whose bundled logos were removed from the fixture, along with their
+simulator trades and candles. It clears the old image from matching metadata
+cache entries without touching live indexed rows.
 
 Production startup with the demo chain requires `DEMO_ASSET_ORIGIN` to be
 the public HTTPS API origin on both the API and feed processes.

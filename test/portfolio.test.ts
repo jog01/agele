@@ -358,7 +358,7 @@ describe("portfolio database integration", () => {
     }
   });
 
-  it("snapshots seeded and simulated positions at demo prices without repricing real assets", async () => {
+  it("snapshots seeded positions at demo prices and real positions without simulated quotes", async () => {
     const sharedMint = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN";
     const demoMint = `demo-${suffix}`;
     const simulated = (await new MockMarketDataProvider().getToken(sharedMint))!;
@@ -403,6 +403,7 @@ describe("portfolio database integration", () => {
       await db.insert(schema.positions).values(
         [
           { userId: seeded!.id, mint: sharedMint },
+          { userId: seeded!.id, mint: demoMint },
           { userId: real!.id, mint: sharedMint },
           { userId: real!.id, mint: demoMint },
         ].map((position) => ({ ...position, quantity: "1", costBasisUsd: "3", realizedPnlUsd: "0" })),
@@ -410,8 +411,8 @@ describe("portfolio database integration", () => {
       await portfolioSnapshotProcessor({} as Job);
       const [seedRow] = await repository.history(seeded!.id);
       const [realRow] = await repository.history(real!.id);
-      expect(Number(seedRow?.positionsValueUsd)).toBeCloseTo(simulated.priceUsd, 2);
-      expect(Number(realRow?.positionsValueUsd)).toBeCloseTo(7 + prices[sharedMint].usdPrice, 8);
+      expect(Number(seedRow?.positionsValueUsd)).toBeCloseTo(7 + simulated.priceUsd, 2);
+      expect(Number(realRow?.positionsValueUsd)).toBeCloseTo(3 + prices[sharedMint].usdPrice, 8);
     } finally {
       fetch.mockRestore();
       await db.delete(schema.portfolioSnapshots).where(inArray(schema.portfolioSnapshots.userId, ids));

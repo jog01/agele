@@ -33,23 +33,29 @@ export async function clearDemoMarkets(tx: DemoStorage, mints: string[]) {
 }
 
 async function upgradeDemoLaunches(tx: DemoStorage) {
-  const legacy = await tx.execute<{ mint: string }>(sql`
-    select mint from chain_tokens where source = 'demo'
-      and image_url = 'https://api.dicebear.com/9.x/bottts-neutral/png?seed=' || mint
+  const fixture = demoLaunches();
+  const retired = sql`c.source = 'demo' and (
+    c.image_url = 'https://api.dicebear.com/9.x/bottts-neutral/png?seed=' || c.mint
+    or (
+      right(c.image_url, length('/demo/logos/' || c.mint || '.webp')) = '/demo/logos/' || c.mint || '.webp'
+      and c.mint not in (select jsonb_array_elements_text(${JSON.stringify(fixture.map(({ mint }) => mint))}::jsonb))
+    )
+  )`;
+  const removed = await tx.execute<{ mint: string }>(sql`
+    select c.mint from chain_tokens c where ${retired}
   `);
-  if (legacy.length) {
+  if (removed.length) {
     await tx.execute(sql`
       update tokens t set image_url = null
-      from chain_tokens c where c.source = 'demo' and c.mint = t.mint and t.image_url = c.image_url
-        and c.image_url = 'https://api.dicebear.com/9.x/bottts-neutral/png?seed=' || c.mint
+      from chain_tokens c where ${retired} and c.mint = t.mint and t.image_url = c.image_url
         and not exists (select 1 from chain_tokens l where l.source = 'solana' and l.mint = t.mint)
     `);
     await clearDemoMarkets(
       tx,
-      legacy.map(({ mint }) => mint),
+      removed.map(({ mint }) => mint),
     );
   }
-  const logos = demoLaunches().map((token) => ({
+  const logos = fixture.map((token) => ({
     mint: token.mint,
     image_url: demoAssetUrl(token.imageUrl),
     metadata_uri: demoMetadataUri(token),

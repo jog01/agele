@@ -123,7 +123,7 @@ afterAll(async () => {
 describe("chain ingestion and indexed market data", () => {
   it("quotes a simulator mint from live markets for non-seeded positions only", async () => {
     const { sink } = setup();
-    const fixture = demoLaunches()[0]!;
+    const fixture = demoLaunches().at(-1)!;
     mints.push(fixture.mint);
     const demo = { ...launch(fixture.mint), metadataUri: demoMetadataUri(fixture) };
     const live = launch(fixture.mint, "solana");
@@ -316,6 +316,37 @@ describe("chain ingestion and indexed market data", () => {
       await db.delete(chainTokens).where(legacy);
     }
   }, 15_000);
+
+  it("retires launches dropped from the logo fixture without deleting live markets", async () => {
+    const { sink } = setup();
+    const mint = newMint();
+    const logoPath = `/demo/logos/${mint}.webp`;
+    const demo = {
+      ...launch(mint),
+      metadataUri: `data:application/json,${encodeURIComponent(
+        JSON.stringify({
+          name: "Former Launch",
+          symbol: "FORMER",
+          image: `https://old-api.example.com${logoPath}`,
+        }),
+      )}`,
+    };
+    const live = launch(mint, "solana");
+    await sink.ingest([demo, trade(demo, 1)]);
+    await sink.ingest([live, trade(live, 1)]);
+    const request = await testApp().request(logoPath);
+    expect(request.status).toBe(404);
+    await prepareDemoLaunches(db);
+    expect(await db.select().from(chainTokens).where(eq(chainTokens.mint, mint))).toMatchObject([
+      { source: "solana", imageUrl: "https://example.org/otter.png" },
+    ]);
+    expect(await db.select().from(chainTrades).where(eq(chainTrades.mint, mint))).toMatchObject([
+      { source: "solana" },
+    ]);
+    expect(await db.select().from(chainCandles).where(eq(chainCandles.mint, mint))).toMatchObject([
+      { source: "solana" },
+    ]);
+  });
 
   it("stores stages, exact and prefix search, 24h statistics, net holders, and own OHLCV without double counting", async () => {
     const { sent, sink, indexed, advance } = setup();
