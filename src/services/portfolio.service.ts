@@ -104,10 +104,11 @@ export class PortfolioService {
     };
   }
 
-  async getPublicPositionsHistory(userId: string, range: HistoryRange | "24h") {
+  async getPublicPositionsHistory(userId: string, range: HistoryRange | "24h", includeCurrent = false) {
     const hourly = range === "24h";
     const step = hourly ? 3_600_000 : 86_400_000;
-    const end = Math.floor(this.now() / step) * step;
+    const now = this.now();
+    const end = Math.floor(now / step) * step;
     const days = { "24h": 1, "7d": 7, "30d": 30, all: 0 }[range];
     const start = end - days * 86_400_000;
     const points = hourly
@@ -124,11 +125,23 @@ export class PortfolioService {
           time: Date.parse(`${row.day}T00:00:00Z`) / 1000,
           valueUsd: Number(row.valueUsd),
         }));
+    const last = points.at(-1);
+    if (includeCurrent) {
+      const { positions } = await this.getPositionSummary(userId);
+      const current = {
+        time: Math.floor(now / 1000),
+        valueUsd: positions.reduce((value, position) => value + position.valueUsd, 0),
+      };
+      while (points.length && points.at(-1)!.time >= current.time) points.pop();
+      points.push(current);
+    }
     if (!days) return { points };
     const first = points[0];
-    const last = points.at(-1);
+    const current = points.at(-1);
     const changeUsd =
-      first?.time === start / 1000 && last?.time === end / 1000 ? last.valueUsd - first.valueUsd : null;
+      first?.time === start / 1000 && current && (includeCurrent || last?.time === end / 1000)
+        ? current.valueUsd - first.valueUsd
+        : null;
     return {
       points,
       changeUsd,

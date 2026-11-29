@@ -524,6 +524,31 @@ describe("public trader profiles", () => {
     expect(UserTradesSchema.parse(await trades.json()).trades).toHaveLength(1);
   });
 
+  it("ends the demo portfolio history at the current position value instead of its midnight snapshot", async () => {
+    const [user] = await db
+      .select()
+      .from(schema.users)
+      .where(inArray(schema.users.walletAddress, [demoWallet]));
+    await db.insert(schema.portfolioSnapshots).values({
+      userId: user!.id,
+      day: "2026-01-02",
+      valueUsd: "15",
+      positionsValueUsd: "15",
+    });
+    const first = Math.floor(Date.now() / 1000);
+    const { profile, history } = {
+      profile: TraderProfileSchema.parse(await (await request(demoWallet)).json()),
+      history: (await (await request(demoWallet, "/portfolio/history?range=all")).json()) as {
+        points: { time: number; valueUsd: number }[];
+      },
+    };
+    expect(history.points[0]?.valueUsd).toBe(15);
+    const latest = history.points.at(-1)!;
+    expect(latest.valueUsd).toBe(profile.positions.reduce((total, position) => total + position.valueUsd, 0));
+    expect(latest.valueUsd).toBeGreaterThan(15);
+    expect(latest.time).toBeGreaterThanOrEqual(first);
+  });
+
   it("reports null ranks if indexing is disabled or the Redis member is absent", async () => {
     const unranked = new TraderService(repository, portfolio, leaderboard, follows, false, market, social);
     expect((await unranked.profile(wallets[0]!)).profile.stats["24h"].rank).toBeNull();
