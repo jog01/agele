@@ -38,4 +38,4 @@ There is no response-shape change. See [OpenAPI](../openapi.json) for query para
 | `GET /v1/tokens/{mint}/trades`, `GET /v1/feed` | A demo trade is valued with the replay price at its execution time. |
 | `GET /v1/traders/{wallet}`, `GET /v1/traders/{wallet}/portfolio/history`, `GET /v1/traders/{wallet}/positions/{mint}` | Seeded portfolio and replay valuations use the same source; position fills keep their execution prices. |
 
-On API startup, seed fills with legacy prices are repriced in place and their position accounting is rebuilt. Already-written portfolio snapshots and simulator launch candles are not retroactively rewritten. Live providers, including quotes for real wallet balances, and response shapes are unchanged.
+On API startup, legacy seed fills are repriced in place, position accounting is rebuilt, and daily and hourly snapshots are revalued using all demo fills executed by each snapshot time. When the feed simulator resumes, it reprices stored demo chain trades from their SOL legs and updates dependent candles and latest quotes. Live rows and providers, including quotes for real wallet balances, and response shapes are unchanged.

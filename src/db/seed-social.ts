@@ -5,6 +5,7 @@ import { decimal, divide, formatDecimal, multiply } from "../lib/decimal";
 import {
   comments,
   follows,
+  notifications,
   portfolioSnapshots,
   positions,
   publicPortfolioHourly,
@@ -179,6 +180,74 @@ function milestoneWindow(mint: string, anchor: number) {
     if (difference < 0) trough = time;
   }
   return { openedAt, closedAt, gain };
+}
+
+async function refreshDemoPortfolio(db: Db, userId: string, now: number) {
+  await db.transaction(async (tx) => {
+    const [profile] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.id, userId), eq(users.demo, true)))
+      .for("no key update");
+    if (!profile) return;
+    const [fills, existingDays, existingHours] = await Promise.all([
+      tx
+        .select({ mint: trades.mint, amount: trades.tokenAmount, side: trades.side, time: trades.executedAt })
+        .from(trades)
+        .where(and(eq(trades.userId, userId), like(trades.signature, "demo:%")))
+        .orderBy(asc(trades.executedAt)),
+      tx
+        .select({ day: portfolioSnapshots.day })
+        .from(portfolioSnapshots)
+        .where(eq(portfolioSnapshots.userId, userId)),
+      tx
+        .select({ hour: publicPortfolioHourly.hour })
+        .from(publicPortfolioHourly)
+        .where(eq(publicPortfolioHourly.userId, userId)),
+    ]);
+    const midnight = Math.floor(now / 1000 / day) * day;
+    const hour = Math.floor(now / 3_600_000) * 3600;
+    const days = new Set(existingDays.map((row) => Date.parse(row.day) / 1000));
+    const hours = new Set(existingHours.map((row) => row.hour.getTime() / 1000));
+    for (let i = 0; i <= 30; i++) days.add(midnight - i * day);
+    for (let i = 0; i <= 24; i++) hours.add(hour - i * 3600);
+    const balances = new Map<string, bigint>();
+    const daily: (typeof portfolioSnapshots.$inferInsert)[] = [];
+    const hourly: (typeof publicPortfolioHourly.$inferInsert)[] = [];
+    let next = 0;
+    for (const time of [...new Set([...days, ...hours])].sort((a, b) => a - b)) {
+      while (fills[next] && fills[next]!.time.getTime() <= time * 1000) {
+        const { mint, side, amount } = fills[next++]!;
+        balances.set(mint, (balances.get(mint) ?? 0n) + decimal(amount) * (side === "buy" ? 1n : -1n));
+      }
+      let value = 0;
+      for (const [mint, balance] of balances) {
+        const price = demoPrice(mint, time);
+        if (balance > 0n && price !== null) value += Number(formatDecimal(balance)) * price;
+      }
+      const valueUsd = value.toFixed(2);
+      const at = new Date(time * 1000);
+      if (days.has(time))
+        daily.push({ userId, day: at.toISOString().slice(0, 10), valueUsd, positionsValueUsd: valueUsd });
+      if (hours.has(time)) hourly.push({ userId, hour: at, valueUsd });
+    }
+    await tx
+      .insert(portfolioSnapshots)
+      .values(daily)
+      .onConflictDoUpdate({
+        target: [portfolioSnapshots.userId, portfolioSnapshots.day],
+        set: { valueUsd: sql`excluded.value_usd`, positionsValueUsd: sql`excluded.positions_value_usd` },
+        setWhere: sql`(${portfolioSnapshots.valueUsd}, ${portfolioSnapshots.positionsValueUsd}) is distinct from (excluded.value_usd, excluded.positions_value_usd)`,
+      });
+    await tx
+      .insert(publicPortfolioHourly)
+      .values(hourly)
+      .onConflictDoUpdate({
+        target: [publicPortfolioHourly.userId, publicPortfolioHourly.hour],
+        set: { valueUsd: sql`excluded.value_usd` },
+        setWhere: sql`${publicPortfolioHourly.valueUsd} is distinct from excluded.value_usd`,
+      });
+  });
 }
 
 async function repriceDemoFills(db: Db, userId: string) {
@@ -400,64 +469,7 @@ export async function seedSocialDemo(db: Db, now = Date.now()) {
     const joinedAt = new Date((anchor - 35 * day) * 1000);
     if (first!.createdAt > joinedAt)
       await db.update(users).set({ createdAt: joinedAt }).where(eq(users.id, profile.id));
-    const fills = await db
-      .select()
-      .from(trades)
-      .where(
-        and(
-          eq(trades.userId, profile.id),
-          inArray(trades.mint, extra ? [mint, sized.mint, extra.mint] : [mint, sized.mint]),
-        ),
-      )
-      .orderBy(asc(trades.executedAt));
-    const valueAt = async (time: number) => {
-      const held = new Map<string, number>();
-      for (const fill of fills) {
-        if (fill.executedAt.getTime() > time * 1000) break;
-        held.set(
-          fill.mint,
-          (held.get(fill.mint) ?? 0) + Number(fill.tokenAmount) * (fill.side === "buy" ? 1 : -1),
-        );
-      }
-      const historical = new MockMarketDataProvider(() => time * 1000);
-      let value = 0;
-      for (const [heldMint, amount] of held)
-        if (amount > 0) value += amount * (await historical.getToken(heldMint))!.priceUsd;
-      return value.toFixed(2);
-    };
-    const nowSeconds = Math.floor(now / 1000);
-    const midnight = Math.floor(nowSeconds / day) * day;
-    const snapshots = [];
-    for (let i = 30; i >= 0; i--) {
-      const time = midnight - i * day;
-      const valueUsd = await valueAt(time);
-      snapshots.push({
-        userId: profile.id,
-        day: new Date(time * 1000).toISOString().slice(0, 10),
-        valueUsd,
-        positionsValueUsd: valueUsd,
-      });
-    }
-    const hour = Math.floor(nowSeconds / 3600) * 3600;
-    await db
-      .insert(publicPortfolioHourly)
-      .values(
-        await Promise.all(
-          Array.from({ length: 25 }, async (_, index) => {
-            const time = hour - index * 3600;
-            return { userId: profile.id, hour: new Date(time * 1000), valueUsd: await valueAt(time) };
-          }),
-        ),
-      )
-      .onConflictDoNothing();
-    await db
-      .insert(portfolioSnapshots)
-      .values(snapshots)
-      .onConflictDoUpdate({
-        target: [portfolioSnapshots.userId, portfolioSnapshots.day],
-        set: { positionsValueUsd: sql`excluded.positions_value_usd` },
-        setWhere: isNull(portfolioSnapshots.positionsValueUsd),
-      });
+    await refreshDemoPortfolio(db, profile.id, now);
     const thesisId = seedId(1, index);
     const versionId = seedId(4, index);
     const [entry] = await db
@@ -649,6 +661,21 @@ export async function seedSocialDemo(db: Db, now = Date.now()) {
         ]
       : []),
   ]);
+  if (activity) {
+    await db
+      .update(notifications)
+      .set({
+        details: sql`jsonb_set(${notifications.details}, '{target,sizeUsd}', to_jsonb(${activity.quoteAmountUsd}::numeric))`,
+      })
+      .where(
+        and(
+          eq(notifications.demo, true),
+          eq(notifications.recipientId, recipient.id),
+          eq(notifications.eventKey, "demo:trader-activity"),
+          sql`${notifications.details}#>'{target,sizeUsd}' is distinct from to_jsonb(${activity.quoteAmountUsd}::numeric)`,
+        ),
+      );
+  }
 }
 
 const ROLL_SLOT = 6 * 3600;
@@ -745,6 +772,9 @@ export async function seedDemoActivity(db: Db, now = Date.now()) {
           .onConflictDoNothing();
       }
     }
+  }
+  if (added) {
+    for (const index of traders.keys()) await refreshDemoPortfolio(db, seedId(0, index), now);
   }
   return added;
 }

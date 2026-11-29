@@ -1,12 +1,12 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { getBase58Decoder } from "@solana/kit";
-import { asc, eq, inArray, like } from "drizzle-orm";
+import { and, asc, eq, inArray, like } from "drizzle-orm";
 import { getDb } from "../src/db/client";
 import { AppError } from "../src/lib/errors";
 import { trades, users } from "../src/models";
 import { chainCandles, chainEvents, chainTokens, chainTrades } from "../src/models/chain";
 import { FeedSchema } from "../src/schemas/social";
-import { CandleSchema, PulseEventSchema, PulseSchema, TokenSchema } from "../src/schemas/token";
+import { CandleSchema, PulseEventSchema, PulseSchema, TokenSchema, TradeSchema } from "../src/schemas/token";
 import { TraderPositionSchema, TraderProfileSchema } from "../src/schemas/trader";
 import { demoMetadataUri, demoTokenImage } from "../src/services/chain-ingest/demo-metadata";
 import { readDemoState } from "../src/services/chain-ingest/demo-state";
@@ -14,6 +14,7 @@ import type { ChainEvent, EventRef } from "../src/services/chain-ingest/events";
 import { resolveMetadata } from "../src/services/chain-ingest/metadata";
 import { IngestService } from "../src/services/chain-ingest/service";
 import { DemoSolUsdPrice } from "../src/services/chain-ingest/simulator";
+import { createMarketDataProvider } from "../src/services/market-data";
 import { IndexedMarketDataProvider } from "../src/services/market-data/indexed.provider";
 import { LiveMarketDataProvider } from "../src/services/market-data/live.provider";
 import { MockMarketDataProvider } from "../src/services/market-data/mock.provider";
@@ -120,6 +121,73 @@ afterAll(async () => {
 });
 
 describe("chain ingestion and indexed market data", () => {
+  it("serves fixture stats and recent trades for native SOL without Birdeye", async () => {
+    const indexed = createMarketDataProvider();
+    const app = testApp({ market: indexed, tokens: new TokenService(indexed) });
+    const detail = await app.request(`/v1/tokens/${SOL}`);
+    expect(detail.status).toBe(200);
+    const { marketCapUsd, liquidityUsd, holders, volume24hUsd } = TokenSchema.parse(await detail.json());
+    for (const metric of [marketCapUsd, liquidityUsd, holders, volume24hUsd])
+      expect(metric).toBeGreaterThan(0);
+    const response = await app.request(`/v1/tokens/${SOL}/trades?limit=2`);
+    expect(response.status).toBe(200);
+    const recent = TradeSchema.array().parse(((await response.json()) as { trades: unknown }).trades);
+    expect(recent).toHaveLength(2);
+    for (const fill of recent) {
+      expect(fill.mint).toBe(SOL);
+      expect(fill.priceUsd).toBe(new DemoSolUsdPrice().getSolUsd(fill.time));
+    }
+  });
+
+  it("updates stored demo chain fills, candle OHLCV and latest quotes without changing live rows", async () => {
+    const { sink } = setup();
+    const mint = newMint();
+    const demo = launch(mint);
+    const live = launch(mint, "solana");
+    for (const token of [demo, live]) {
+      await sink.ingest([token, trade(token, 1), trade(token, 2, 7000, 3_000_000_000)]);
+    }
+    const snapshot = async (source: EventRef["source"]) =>
+      Promise.all([
+        db
+          .select()
+          .from(chainTrades)
+          .where(and(eq(chainTrades.source, source), eq(chainTrades.mint, mint)))
+          .orderBy(chainTrades.orderKey),
+        db
+          .select()
+          .from(chainCandles)
+          .where(and(eq(chainCandles.source, source), eq(chainCandles.mint, mint))),
+        db
+          .select()
+          .from(chainTokens)
+          .where(and(eq(chainTokens.source, source), eq(chainTokens.mint, mint))),
+      ]);
+    const originalLive = await snapshot("solana");
+    const originalDemo = await snapshot("demo");
+    expect(originalDemo[0][0]?.amountUsd).toBe(200);
+    await readDemoState(db);
+    const [fills, candles, tokens] = await snapshot("demo");
+    const quote = new DemoSolUsdPrice().getSolUsd(time);
+    expect(fills.map(({ amountUsd, priceUsd }) => ({ amountUsd, priceUsd }))).toEqual([
+      { amountUsd: quote, priceUsd: quote / 2 },
+      { amountUsd: quote * 3, priceUsd: (quote * 3) / 2 },
+    ]);
+    expect(candles[0]).toMatchObject({
+      open: quote / 2,
+      low: quote / 2,
+      high: (quote * 3) / 2,
+      close: (quote * 3) / 2,
+      volume: quote + quote * 3,
+      firstTradeKey: originalDemo[1][0]?.firstTradeKey,
+      lastTradeKey: originalDemo[1][0]?.lastTradeKey,
+    });
+    expect(tokens[0]?.priceUsd).toBe((quote * 3) / 2);
+    expect(await snapshot("solana")).toEqual(originalLive);
+    await readDemoState(db);
+    expect(await snapshot("demo")).toEqual([fills, candles, tokens]);
+  });
+
   it("repairs duplicate simulator metadata without renaming the first mint or touching live rows", async () => {
     const { sink } = setup();
     const label = { name: `Cloud Duck ${prefix}`, symbol: "CLOUDDUCKTEST" };

@@ -2,6 +2,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { chainTokens, chainTrades } from "../../models/chain";
 import { type DemoTokenLabel, DemoTokenLabels, demoMetadataUri, demoTokenImage } from "./demo-metadata";
+import { repriceDemoChain } from "./demo-valuation";
 
 export const DEMO_ACTIVE_MARKETS = 48;
 
@@ -31,6 +32,7 @@ export function readDemoState(db: Db): Promise<DemoState | null> {
         .orderBy(desc(chainTokens.launchedAt), chainTokens.mint)
         .limit(DEMO_ACTIVE_MARKETS);
       if (!markets.length) return null;
+      await repriceDemoChain(tx);
 
       const tokens = await tx
         .select({
