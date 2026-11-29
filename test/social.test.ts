@@ -9,6 +9,7 @@ import { PgFollowRepository } from "../src/repositories/follow.repository";
 import { PgTradeRepository } from "../src/repositories/trade.repository";
 import { CommentSchema, FeedSchema, ThesisThreadSchema, ThesisViewSchema } from "../src/schemas/social";
 import { TraderSearchResultSchema } from "../src/schemas/trader";
+import { demoAssetUrl, demoTraderAvatarPath } from "../src/services/demo-assets";
 import { USDC_MINT } from "../src/services/helius-parser";
 import type { UserService } from "../src/services/user.service";
 import { SOL, socialDemoFixture, testApp } from "./helpers";
@@ -47,7 +48,7 @@ describe("social controller", () => {
         handle: "northstar",
         verified: true,
         displayName: "Nora",
-        avatarUrl: "https://api.dicebear.com/9.x/notionists/png?seed=northstar",
+        avatarUrl: demoAssetUrl(demoTraderAvatarPath("northstar")),
         source: "demo",
       },
     ]);

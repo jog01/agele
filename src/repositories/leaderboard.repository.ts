@@ -27,6 +27,7 @@ export class PgLeaderboardRepository {
         id: users.id,
         wallet: users.walletAddress,
         handle: users.handle,
+        avatarUrl: users.avatarUrl,
         demo: users.demo,
         verified: users.verified,
       })
@@ -38,9 +39,14 @@ export class PgLeaderboardRepository {
 export interface LeaderboardRepository {
   getTrades(since: Date, userId?: string): Promise<Trade[]>;
   getPositions(userId?: string): Promise<(Position & { seeded?: boolean })[]>;
-  getUsers(
-    ids: string[],
-  ): Promise<
-    { id: string; wallet: string | null; handle: string | null; demo?: boolean; verified: boolean }[]
+  getUsers(ids: string[]): Promise<
+    {
+      id: string;
+      wallet: string | null;
+      handle: string | null;
+      avatarUrl: string | null;
+      demo?: boolean;
+      verified: boolean;
+    }[]
   >;
 }

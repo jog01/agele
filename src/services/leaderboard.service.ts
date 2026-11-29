@@ -171,6 +171,7 @@ export class LeaderboardService {
         rank: index + 1,
         wallet,
         handle: user?.handle ?? wallet.slice(0, 8),
+        avatarUrl: user?.avatarUrl ?? null,
         verified: user?.verified ?? false,
         ...(user?.demo ? { source: "demo" as const } : {}),
       };

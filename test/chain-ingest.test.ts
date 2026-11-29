@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { getBase58Decoder } from "@solana/kit";
-import { and, asc, eq, inArray, like, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, like } from "drizzle-orm";
 import { getDb } from "../src/db/client";
 import { AppError } from "../src/lib/errors";
 import { trades, users } from "../src/models";
@@ -9,7 +9,11 @@ import { FeedSchema } from "../src/schemas/social";
 import { CandleSchema, PulseEventSchema, PulseSchema, TokenSchema, TradeSchema } from "../src/schemas/token";
 import { TraderPositionSchema, TraderProfileSchema } from "../src/schemas/trader";
 import { demoLaunches, demoMetadataUri } from "../src/services/chain-ingest/demo-metadata";
-import { prepareDemoLaunches, readDemoState } from "../src/services/chain-ingest/demo-state";
+import {
+  clearDemoMarkets,
+  prepareDemoLaunches,
+  readDemoState,
+} from "../src/services/chain-ingest/demo-state";
 import type { ChainEvent, EventRef } from "../src/services/chain-ingest/events";
 import { IngestService } from "../src/services/chain-ingest/service";
 import { DemoSolUsdPrice } from "../src/services/chain-ingest/simulator";
@@ -299,23 +303,16 @@ describe("chain ingestion and indexed market data", () => {
     expect(await db.select().from(chainCandles).where(eq(chainCandles.mint, mint))).toEqual([]);
   });
 
-  it("retires more legacy demo markets than the PostgreSQL parameter limit", async () => {
-    const stem = `${prefix}-large-`;
-    const legacy = and(eq(chainTokens.source, "demo"), like(chainTokens.mint, `${stem}%`));
-    await db.execute(sql`
-      insert into chain_tokens (source, mint, venue, pool, creator, name, symbol, image_url,
-        decimals, total_supply_raw, launched_at)
-      select 'demo', ${stem} || n, 'pump.fun', ${creator}, ${creator}, 'Old Demo', 'OLD',
-        'https://api.dicebear.com/9.x/bottts-neutral/png?seed=' || ${stem} || n, 6, 1000000000, ${time}
-      from generate_series(1, 65536) as series(n)
-    `);
-    try {
-      await prepareDemoLaunches(db);
-      expect(await db.$count(chainTokens, legacy)).toBe(0);
-    } finally {
-      await db.delete(chainTokens).where(legacy);
-    }
-  }, 15_000);
+  it("clears demo markets from a mint list larger than the PostgreSQL parameter limit", async () => {
+    const { sink } = setup();
+    const mint = newMint();
+    await sink.ingest([launch(mint)]);
+    const historicalMints = Array.from({ length: 65535 }, (_, index) => `${prefix}-large-${index}`);
+    await db.transaction((tx) => clearDemoMarkets(tx, [...historicalMints, mint]));
+    expect(
+      await db.$count(chainTokens, and(eq(chainTokens.source, "demo"), eq(chainTokens.mint, mint))),
+    ).toBe(0);
+  });
 
   it("retires launches dropped from the logo fixture without deleting live markets", async () => {
     const { sink } = setup();

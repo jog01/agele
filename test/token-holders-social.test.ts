@@ -5,6 +5,7 @@ import { unauthorized } from "../src/lib/errors";
 import { users } from "../src/models";
 import { PgFollowRepository } from "../src/repositories/follow.repository";
 import { TokenHolderListSchema } from "../src/schemas/token-activity";
+import { demoAssetUrl, demoTraderAvatarPath } from "../src/services/demo-assets";
 import { MockMarketDataProvider } from "../src/services/market-data/mock.provider";
 import type { UserService } from "../src/services/user.service";
 import { FIXED_NOW, socialDemoFixture, testApp } from "./helpers";
@@ -58,7 +59,7 @@ describe("GET /v1/tokens/{mint}/holders scope=traders", () => {
     const northstar = body.holders.find((holder) => holder.trader?.handle === handles.get(seeded(0)))!;
     expect(northstar.trader).toMatchObject({
       source: "demo",
-      avatarUrl: expect.stringContaining("https://"),
+      avatarUrl: demoAssetUrl(demoTraderAvatarPath("northstar")),
     });
     expect(northstar.trader!.avgHoldSeconds).toBeGreaterThan(0);
     expect(northstar.valueUsd).toBeGreaterThan(0);

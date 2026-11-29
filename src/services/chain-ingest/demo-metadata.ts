@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import { env } from "../../config/env";
+import { demoAssetUrl } from "../demo-assets";
 
 type DemoLaunch = {
   mint: string;
@@ -27,10 +27,6 @@ export function demoLaunches(): readonly DemoLaunch[] {
 export function recordedLaunch(mint: string) {
   byMint ??= new Map(demoLaunches().map((entry) => [entry.mint, entry]));
   return byMint.get(mint);
-}
-
-export function demoAssetUrl(path: string) {
-  return new URL(path, env.DEMO_ASSET_ORIGIN ?? `http://localhost:${env.PORT}`).href;
 }
 
 export function demoMetadataUri(launch: DemoLaunch) {

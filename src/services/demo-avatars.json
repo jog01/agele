@@ -1,0 +1,62 @@
+{
+  "northstar": {
+    "asset": "PNG/Square/owl.png",
+    "source": "https://opengameart.org/content/animal-pack-redux",
+    "license": "CC0-1.0"
+  },
+  "basispoints": {
+    "asset": "PNG/Square/panda.png",
+    "source": "https://opengameart.org/content/animal-pack-redux",
+    "license": "CC0-1.0"
+  },
+  "bonkledger": {
+    "asset": "PNG/Square/dog.png",
+    "source": "https://opengameart.org/content/animal-pack-redux",
+    "license": "CC0-1.0"
+  },
+  "tapereader": {
+    "asset": "PNG/Square/frog.png",
+    "source": "https://opengameart.org/content/animal-pack-redux",
+    "license": "CC0-1.0"
+  },
+  "fadesonly": {
+    "asset": "PNG/Square/rhino.png",
+    "source": "https://opengameart.org/content/animal-pack-redux",
+    "license": "CC0-1.0"
+  },
+  "onchainlee": {
+    "asset": "PNG/Square/zebra.png",
+    "source": "https://opengameart.org/content/animal-pack-redux",
+    "license": "CC0-1.0"
+  },
+  "solails": {
+    "asset": "PNG/Square/whale.png",
+    "source": "https://opengameart.org/content/animal-pack-redux",
+    "license": "CC0-1.0"
+  },
+  "routefinder": {
+    "asset": "PNG/Square/parrot.png",
+    "source": "https://opengameart.org/content/animal-pack-redux",
+    "license": "CC0-1.0"
+  },
+  "smallsize": {
+    "asset": "PNG/Square/rabbit.png",
+    "source": "https://opengameart.org/content/animal-pack-redux",
+    "license": "CC0-1.0"
+  },
+  "wickwatch": {
+    "asset": "PNG/Square/penguin.png",
+    "source": "https://opengameart.org/content/animal-pack-redux",
+    "license": "CC0-1.0"
+  },
+  "closingbell": {
+    "asset": "PNG/Square/moose.png",
+    "source": "https://opengameart.org/content/animal-pack-redux",
+    "license": "CC0-1.0"
+  },
+  "candlejournal": {
+    "asset": "PNG/Square/narwhal.png",
+    "source": "https://opengameart.org/content/animal-pack-redux",
+    "license": "CC0-1.0"
+  }
+}

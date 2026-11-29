@@ -1,17 +1,19 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, like } from "drizzle-orm";
 import { z } from "zod";
 import { env } from "../src/config/env";
 import { getDb } from "../src/db/client";
+import { seedSocialDemo } from "../src/db/seed-social";
 import { chainCandles, chainEvents, chainTokens, chainTrades, users } from "../src/models";
 import { PgSocialRepository } from "../src/repositories/social.repository";
 import { type FeedItemDto, FeedSchema } from "../src/schemas/social";
 import { CandleSchema, TokenSchema } from "../src/schemas/token";
 import { TokenHolderListSchema } from "../src/schemas/token-activity";
-import { demoAssetUrl, recordedLaunch } from "../src/services/chain-ingest/demo-metadata";
+import { recordedLaunch } from "../src/services/chain-ingest/demo-metadata";
 import type { ChainEvent } from "../src/services/chain-ingest/events";
 import { IngestService } from "../src/services/chain-ingest/service";
 import { DemoChainSimulator, DemoSolUsdPrice, demoChainFacts } from "../src/services/chain-ingest/simulator";
+import { demoAssetUrl, demoTraderAvatarPath, demoTraderAvatars } from "../src/services/demo-assets";
 import { createMarketDataProvider } from "../src/services/market-data";
 import { decodeCursor } from "../src/services/social/cursor";
 import { TokenService } from "../src/services/token.service";
@@ -76,6 +78,42 @@ afterAll(async () => {
 });
 
 describe("feed system rows", () => {
+  it("upgrades every seeded trader to a bundled avatar without changing real users", async () => {
+    const seeded = and(eq(users.demo, true), like(users.privyDid, "demo:agele:%"));
+    const legacy = "https://api.dicebear.com/9.x/notionists/png?seed=legacy";
+    const [real] = await db
+      .insert(users)
+      .values({ privyDid: `test:avatar:${crypto.randomUUID()}`, avatarUrl: legacy })
+      .returning({ id: users.id });
+    try {
+      await db.update(users).set({ avatarUrl: legacy }).where(seeded);
+      await seedSocialDemo(db);
+      const fixtureHandles = Object.keys(demoTraderAvatars) as (keyof typeof demoTraderAvatars)[];
+      const rows = await db
+        .select({ handle: users.handle, avatarUrl: users.avatarUrl })
+        .from(users)
+        .where(seeded);
+      expect(rows).toHaveLength(fixtureHandles.length);
+      for (const handle of fixtureHandles) {
+        const path = demoTraderAvatarPath(handle);
+        expect(rows).toContainEqual({ handle, avatarUrl: demoAssetUrl(path) });
+        const asset = await app.request(path);
+        expect(asset.status).toBe(200);
+        expect(asset.headers.get("content-type")).toBe("image/webp");
+        expect(asset.headers.get("cross-origin-resource-policy")).toBe("cross-origin");
+        expect((await asset.text()).slice(8, 12)).toBe("WEBP");
+      }
+      expect((await app.request("/demo/avatars/unknown.webp")).status).toBe(404);
+      const [stored] = await db
+        .select({ avatarUrl: users.avatarUrl })
+        .from(users)
+        .where(eq(users.id, real!.id));
+      expect(stored?.avatarUrl).toBe(legacy);
+    } finally {
+      await db.delete(users).where(eq(users.id, real!.id));
+    }
+  });
+
   it("uses token detail metadata for increased, price-spike and new-listing rows", async () => {
     for (const type of ["increased", "price-spike", "new-listing"] as const) {
       const { items } = await feed(`types=${type}&limit=3`);

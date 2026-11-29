@@ -33,14 +33,15 @@ it("requires a public HTTPS logo origin on the production demo chain", () => {
   const demo = Bun.spawnSync(command, { env: { ...env, DEMO_ASSET_ORIGIN: "https://api.example.com" } });
   expect(demo.exitCode).toBe(0);
   expect(demo.stdout.toString().trim()).toBe("demo");
-  const live = Bun.spawnSync(command, {
-    env: {
-      ...env,
-      YELLOWSTONE_GRPC_URL: "https://grpc.example.com",
-      YELLOWSTONE_GRPC_TOKEN: "fixture",
-      DEMO_ASSET_ORIGIN: "",
-    },
-  });
+  const liveEnv = {
+    ...env,
+    YELLOWSTONE_GRPC_URL: "https://grpc.example.com",
+    YELLOWSTONE_GRPC_TOKEN: "fixture",
+  };
+  const live = Bun.spawnSync(command, { env: { ...liveEnv, DEMO_ASSET_ORIGIN: "" } });
   expect(live.exitCode).toBe(0);
   expect(live.stdout.toString().trim()).toBe("solana");
+  const insecureLive = Bun.spawnSync(command, { env: { ...liveEnv, DEMO_ASSET_ORIGIN: "http://localhost" } });
+  expect(insecureLive.exitCode).toBe(1);
+  expect(insecureLive.stderr.toString()).toContain("Set DEMO_ASSET_ORIGIN to the public HTTPS API origin");
 });

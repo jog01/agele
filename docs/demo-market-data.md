@@ -70,6 +70,14 @@ The default for backend-only local testing is
 return 404. No response shape changes: token detail, search, and new-listing or
 price-spike feed rows still use the existing `imageUrl` field.
 
+All seeded traders use bundled 128×128 WebP avatars from Kenney's CC0
+[Animal Pack Redux](https://opengameart.org/content/animal-pack-redux).
+The [avatar fixture](../src/services/demo-avatars.json) records each source file
+and license. Demo seeding refreshes persisted seeded avatar URLs without
+changing real users. `GET /demo/avatars/{handle}.webp` uses the same asset origin
+and returns 404 for unknown filenames. Feed authors, profiles, holders, search,
+leaderboards and notification actors keep the existing `avatarUrl` field.
+
 ## API contract
 
 Demo and live use the same response schemas. See [OpenAPI](../openapi.json) for query parameters and exact fields.

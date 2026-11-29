@@ -97,9 +97,11 @@ const EnvSchema = z
   }))
   .refine(
     (v) =>
-      v.NODE_ENV !== "production" || v.CHAIN_SOURCE !== "demo" || v.DEMO_ASSET_ORIGIN?.startsWith("https://"),
+      v.NODE_ENV !== "production" ||
+      (v.DEMO_ASSET_ORIGIN ? new URL(v.DEMO_ASSET_ORIGIN).protocol === "https:" : v.CHAIN_SOURCE !== "demo"),
     {
-      message: "Set DEMO_ASSET_ORIGIN to the public HTTPS API origin for the production demo chain",
+      message:
+        "Set DEMO_ASSET_ORIGIN to the public HTTPS API origin (required for the production demo chain)",
       path: ["DEMO_ASSET_ORIGIN"],
     },
   );

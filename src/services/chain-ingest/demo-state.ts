@@ -1,7 +1,8 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { chainCandles, chainTokens, chainTrades } from "../../models/chain";
-import { demoAssetUrl, demoLaunches, demoMetadataUri } from "./demo-metadata";
+import { demoAssetUrl } from "../demo-assets";
+import { demoLaunches, demoMetadataUri } from "./demo-metadata";
 import { repriceDemoChain } from "./demo-valuation";
 
 export const DEMO_ACTIVE_MARKETS = 48;

@@ -2348,6 +2348,12 @@
           "handle": {
             "type": "string"
           },
+          "avatarUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "verified": {
             "type": "boolean",
             "description": "Whether the trader has an Agele verification badge"
@@ -2381,6 +2387,7 @@
           "rank",
           "wallet",
           "handle",
+          "avatarUrl",
           "verified",
           "pnlUsd",
           "pnlPct",
@@ -8352,6 +8359,40 @@
           },
           "404": {
             "description": "Unknown demo logo"
+          }
+        }
+      }
+    },
+    "/demo/avatars/{file}": {
+      "get": {
+        "tags": [
+          "traders"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "northstar.webp"
+            },
+            "required": true,
+            "name": "file",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bundled demo trader avatar",
+            "content": {
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown demo avatar"
           }
         }
       }
