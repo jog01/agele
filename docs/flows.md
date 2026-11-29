@@ -121,7 +121,8 @@ through Jupiter Tokens V2 and Price V3, with Birdeye for candles and trades.
 Unknown mints return 404 and upstream failures return 502; uncached Birdeye
 requests without a key return 503.
 
-For unindexed holders, Solana RPC returns the largest 20 token accounts and
+For recorded demo tokens, holder rows are persisted seeded owners, not
+synthetic wallets. For unindexed live holders, Solana RPC returns the largest 20 token accounts and
 total supply. The provider merges accounts by owner, labels known pool
 authorities (currently Raydium AMM v4), and ranks the owners. Indexed holders
 instead reflect positive net positions from ingested trades.
@@ -320,8 +321,8 @@ query input returns 400; missing/invalid position authentication returns 401.
 Missing/zero prices fall back to each user's own cost (zero unrealized PnL).
 Provider/DB errors propagate rather than returning synthetic data. Both responses
 are labelled `indexed`, even with mock market prices or disabled webhook ingestion.
-The frontend must wire these new endpoints; its existing tabs have no API contract.
-No holders or my-swaps endpoint is added.
+See [Holders](#token-holders-with-theses) and [Trade](#trade-quote-review-sign-receipt)
+for the separate holders and swap-history contracts.
 
 ## Trader profiles
 
@@ -335,25 +336,25 @@ sequenceDiagram
   participant R as Redis
   C->>A: GET /v1/traders/{wallet} (optional Bearer)
   A->>D: Resolve linked wallet, fallback legacy primary wallet
-  alt Stored trader
+  alt Stored demo or indexed trader
     A->>D: Linked addresses; distinct follower users; following wallet count
     A->>P: Position summary (no cash balance RPC)
     A->>L: Reuse window stats with current market prices
     L->>R: ZREVRANK per active window
-    A-->>C: Profile + open positions + stats; X-Data-Source: indexed
-  else Known demo leaderboard/feed wallet
-    A->>A: Same MockSocialProvider rankings for all windows
-    A-->>C: Simulated profile; X-Data-Source: demo
+    A-->>C: Profile + open positions + stats; X-Data-Source: demo or indexed
   else Unknown wallet
     A-->>C: 404
   end
   C->>A: GET /v1/traders/{wallet}/trades?limit=25&cursor=opaque
   A->>P: Reuse UserTrade keyset page for stored trader
-  A-->>C: trades + nextCursor; demo history is empty
+  A-->>C: trades + nextCursor
 ```
 
-Profile shape: `{wallet, handle, avatarUrl: string | null, followers, following,
-isFollowing?, realizedPnlUsd, unrealizedPnlUsd, stats, positions}`. `positions` is
+The [OpenAPI](../openapi.json) `TraderProfile` includes `wallet`, `handle`,
+`verified`, nullable `displayName`, `avatarUrl` and `bio`, `joinedAt`,
+`tradeCount`, nullable `avgHoldSeconds`, optional `mutuals`, follower counts,
+optional `isFollowing`, realized and unrealized USD PnL, `stats`, `positions`,
+`topTrades`, and `mostLikedThesis`. `positions` is
 the portfolio's open-position array; closed positions still count toward lifetime
 realized PnL. No cash balances or private auth/wallet metadata are exposed.
 `stats` has keys `24h`, `7d`, `30d`, each with `{pnlUsd, pnlPct, volumeUsd, trades,
@@ -371,13 +372,11 @@ authentication configuration errors return 503. Malformed input/cursors return
 400, unknown wallets return 404. Only wallet lookup is supported because both
 leaderboard and feed expose wallet addresses directly for links.
 
-Stored traders resolve even if indexing is not currently configured; their data
-is labelled `indexed` and ranks are null if the indexed leaderboard is disabled.
-Demo wallets resolve even when indexing is enabled because the feed remains demo.
-Demo window stats match the mock leaderboard exactly; demo lifetime realized PnL
-uses its simulated 30d PnL, unrealized PnL is zero, holdings/history are empty and
-following is zero. Follower counts and viewer follow state still use real follows.
-Demo data is never substituted on database, market-provider or Redis failures.
+Stored traders resolve even if indexing is not currently configured. The
+`X-Data-Source` header is `demo` for seeded accounts and `indexed` otherwise.
+Seeded holdings, trade history, and follows are read from PostgreSQL, not
+substituted on provider failures. The [social API](social.md) describes the
+connections, position replay, transactions, and public portfolio-history routes.
 
 Trade pages use exactly the `/v1/me/trades` `UserTrade` schema and `(executedAt,id)`
 descending keyset cursor, with limit 1–100 (default 25). History is user-wide across

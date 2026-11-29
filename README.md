@@ -2,7 +2,23 @@
 
 Backend for Agele, a social trading terminal for Solana spot markets: Bun + Hono REST/WebSocket API, Drizzle/Postgres, Redis, BullMQ worker. The Next.js frontend lives in [jog01/agele-web](https://github.com/jog01/agele-web).
 
-- `docs/`: [architecture](docs/architecture.md), [flows](docs/flows.md), [decisions](docs/decisions.md), [data model](docs/data-model.md), [fee-payer security policy](docs/fee-payer-security-policy.md), [SOL quote and fees design](docs/sol-quote-and-fees.md)
+## Documentation
+
+The generated [OpenAPI contract](openapi.json) is the reference for REST request and response schemas.
+
+- [Architecture](docs/architecture.md) — Process boundaries, shared infrastructure, and the webhook-to-client path.
+- [Data model](docs/data-model.md) — PostgreSQL entities, relationships, and how fills update portfolio and social state.
+- [Decisions](docs/decisions.md) — Architecture decisions, trade-offs, and open questions.
+- [Demo market data](docs/demo-market-data.md) — Recorded fixtures, deterministic replay, and how to refresh the data.
+- [Fee-payer security policy](docs/fee-payer-security-policy.md) — Controls and operational limits for sponsored swaps.
+- [Flows](docs/flows.md) — Sign-in, swaps, market data, holders, follows, portfolios, and public trader profiles.
+- [Chain ingest and simulator](docs/ingest.md) — Normalized chain events, indexed token data, Pulse, and realtime subscriptions.
+- [Notifications](docs/notifications.md) — Inbox, unread counts, settings, private WebSocket invalidations, and read-only keyless demo access.
+- [Social store](docs/social.md) — PostgreSQL-backed feed, theses, discussions, position replay, and rankings.
+- [SOL quote and fees design](docs/sol-quote-and-fees.md) — Proposed user-paid, priority-fee, and Jito flows, separate from the current swap contract.
+- [Trader search](docs/trader-search.md) — Combined token and trader lookup, matching rules, and partial provider availability.
+- [Verified traders](docs/social.md#trader-verification-badge) — Badge storage, defaults, and where the API exposes `verified`.
+- [Yellowstone indexer](docs/yellowstone-indexer.md) — Live Solana ingestion, recovery, and the market data it supplies.
 
 ## Architecture
 
