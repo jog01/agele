@@ -8,10 +8,9 @@ import { chainCandles, chainEvents, chainTokens, chainTrades } from "../src/mode
 import { FeedSchema } from "../src/schemas/social";
 import { CandleSchema, PulseEventSchema, PulseSchema, TokenSchema, TradeSchema } from "../src/schemas/token";
 import { TraderPositionSchema, TraderProfileSchema } from "../src/schemas/trader";
-import { demoMetadataUri, demoTokenImage } from "../src/services/chain-ingest/demo-metadata";
+import { demoLaunches, demoMetadataUri } from "../src/services/chain-ingest/demo-metadata";
 import { readDemoState } from "../src/services/chain-ingest/demo-state";
 import type { ChainEvent, EventRef } from "../src/services/chain-ingest/events";
-import { resolveMetadata } from "../src/services/chain-ingest/metadata";
 import { IngestService } from "../src/services/chain-ingest/service";
 import { DemoSolUsdPrice } from "../src/services/chain-ingest/simulator";
 import { createMarketDataProvider } from "../src/services/market-data";
@@ -221,7 +220,7 @@ describe("chain ingestion and indexed market data", () => {
     expect(await snapshot("demo")).toEqual([fills, candles, tokens]);
   });
 
-  it("repairs duplicate simulator metadata without renaming the first mint or touching live rows", async () => {
+  it("retires legacy DiceBear demo markets without touching live rows", async () => {
     const { sink } = setup();
     const label = { name: `Cloud Duck ${prefix}`, symbol: "CLOUDDUCKTEST" };
     const first = newMint();
@@ -231,7 +230,12 @@ describe("chain ingestion and indexed market data", () => {
       ...launch(mint, source),
       slot: 1 + offset,
       blockTime: time + offset,
-      metadataUri: demoMetadataUri(label, demoTokenImage(mint)),
+      metadataUri: `data:application/json,${encodeURIComponent(
+        JSON.stringify({
+          ...label,
+          image: `https://api.dicebear.com/9.x/bottts-neutral/png?seed=${mint}`,
+        }),
+      )}`,
     });
     await sink.ingest([token(first, 0, "demo"), token(second, 1, "demo"), token(live, 2, "solana")]);
     const rows = () =>
@@ -241,19 +245,38 @@ describe("chain ingestion and indexed market data", () => {
         .where(inArray(chainTokens.mint, [first, second, live]))
         .orderBy(asc(chainTokens.launchedAt));
 
-    const state = await readDemoState(db);
+    const before = await rows();
+    expect(before).toHaveLength(3);
+    await readDemoState(db);
     const repaired = await rows();
-    const [original, renamed, unchangedLive] = repaired;
-    expect(original).toMatchObject({ mint: first, ...label });
-    expect(unchangedLive).toMatchObject({ mint: live, ...label });
-    const tag = second.slice(0, 5).toUpperCase();
-    const changed = { name: `${label.name} · ${tag}`, symbol: `${label.symbol}-${tag}` };
-    expect(renamed).toMatchObject({ mint: second, ...changed, imageUrl: demoTokenImage(second) });
-    expect(await resolveMetadata(renamed?.metadataUri ?? undefined)).toMatchObject(changed);
-    expect(state?.labels).toContainEqual(label);
-    expect(state?.labels).toContainEqual(changed);
+    expect(repaired).toEqual(before.filter((row) => row.source === "solana"));
     await readDemoState(db);
     expect(await rows()).toEqual(repaired);
+  });
+
+  it("restarts the simulated market when a recorded mint comes around again", async () => {
+    const { sink } = setup();
+    const fixture = demoLaunches()[0]!;
+    const { mint } = fixture;
+    mints.push(mint);
+    const initial = { ...launch(mint), blockTime: time, metadataUri: demoMetadataUri(fixture) };
+    await sink.ingest([initial, trade(initial, 1)]);
+    await sink.ingest([launch(mint, "solana")]);
+    const replay = { ...initial, blockTime: time + 120_000, signature: `${initial.signature}-loop` };
+    await sink.ingest([replay]);
+    const rows = await db.select().from(chainTokens).where(eq(chainTokens.mint, mint));
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.source === "demo")).toMatchObject({
+      launchedAt: replay.blockTime,
+      lastTradeKey: null,
+      name: fixture.name,
+    });
+    expect(rows.find((row) => row.source === "solana")).toMatchObject({
+      launchedAt: time,
+      name: "Pocket Otter",
+    });
+    expect(await db.select().from(chainTrades).where(eq(chainTrades.mint, mint))).toEqual([]);
+    expect(await db.select().from(chainCandles).where(eq(chainCandles.mint, mint))).toEqual([]);
   });
 
   it("stores stages, exact and prefix search, 24h statistics, net holders, and own OHLCV without double counting", async () => {

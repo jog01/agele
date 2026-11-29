@@ -7,6 +7,8 @@ import { chainCandles, chainEvents, chainTokens, chainTrades, users } from "../s
 import { PgSocialRepository } from "../src/repositories/social.repository";
 import { type FeedItemDto, FeedSchema } from "../src/schemas/social";
 import { CandleSchema, TokenSchema } from "../src/schemas/token";
+import { TokenHolderListSchema } from "../src/schemas/token-activity";
+import { demoAssetUrl, recordedLaunch } from "../src/services/chain-ingest/demo-metadata";
 import type { ChainEvent } from "../src/services/chain-ingest/events";
 import { IngestService } from "../src/services/chain-ingest/service";
 import { DemoChainSimulator, DemoSolUsdPrice, demoChainFacts } from "../src/services/chain-ingest/simulator";
@@ -83,12 +85,38 @@ describe("feed system rows", () => {
         expect(response.status).toBe(200);
         const { mint, name, symbol, imageUrl } = TokenSchema.parse(await response.json());
         expect(item).toMatchObject({ mint, name, symbol, imageUrl });
-        if (type === "increased") {
-          expect(imageUrl).not.toBeNull();
-          expect(imageUrl).not.toContain("dicebear");
-        }
+        expect(imageUrl).not.toBeNull();
+        expect(imageUrl).not.toContain("dicebear");
       }
     }
+  });
+
+  it("serves fixture metadata and the bundled WebP on demo token surfaces", async () => {
+    const launched = ingested.find((event) => event.kind === "TokenLaunched")!;
+    const fixture = recordedLaunch(launched.mint)!;
+    const { mint, name, symbol, decimals, creator } = fixture;
+    const imageUrl = demoAssetUrl(fixture.imageUrl);
+    expect(launched).toMatchObject({ mint, decimals, creator, source: "demo" });
+    const expected = { mint, name, symbol, decimals, imageUrl };
+    const detail = await app.request(`/v1/tokens/${mint}`);
+    expect(detail.status).toBe(200);
+    expect(TokenSchema.parse(await detail.json())).toMatchObject(expected);
+    const search = await app.request(`/v1/search?q=${mint}`);
+    expect(search.status).toBe(200);
+    const results = z.object({ tokens: z.array(TokenSchema) }).parse(await search.json()).tokens;
+    expect(results.find((token) => token.mint === mint)).toMatchObject(expected);
+    expect(results.every((token) => !token.imageUrl?.includes("dicebear"))).toBe(true);
+    const holders = await app.request(`/v1/tokens/${mint}/holders`);
+    expect(holders.status).toBe(200);
+    const holderList = TokenHolderListSchema.parse(await holders.json());
+    expect(holderList.mint).toBe(mint);
+    expect(JSON.stringify(holderList)).not.toContain('"imageUrl":"https://api.dicebear.com/');
+    const logo = await app.request(fixture.imageUrl);
+    expect(logo.status).toBe(200);
+    expect(logo.headers.get("content-type")).toBe("image/webp");
+    expect(logo.headers.get("cross-origin-resource-policy")).toBe("cross-origin");
+    expect(Buffer.from(await logo.arrayBuffer()).toString("ascii", 8, 12)).toBe("WEBP");
+    expect((await app.request("/demo/logos/not-a-mint.webp")).status).toBe(404);
   });
 
   it("lists every demo launch as a new-listing row, newest first, across pages", async () => {

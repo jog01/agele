@@ -9,7 +9,7 @@ The generated [OpenAPI contract](openapi.json) is the reference for REST request
 - [Architecture](docs/architecture.md) — Process boundaries, shared infrastructure, and the webhook-to-client path.
 - [Data model](docs/data-model.md) — PostgreSQL entities, relationships, and how fills update portfolio and social state.
 - [Decisions](docs/decisions.md) — Architecture decisions, trade-offs, and open questions.
-- [Demo market data](docs/demo-market-data.md) — Recorded fixtures, deterministic replay, and how to refresh the data.
+- [Demo market data](docs/demo-market-data.md) — Recorded prices, pump.fun launch metadata and bundled logos, and how to refresh the fixtures.
 - [Fee-payer security policy](docs/fee-payer-security-policy.md) — Controls and operational limits for sponsored swaps.
 - [Flows](docs/flows.md) — Sign-in, swaps, market data, holders, follows, portfolios, and public trader profiles.
 - [Chain ingest and simulator](docs/ingest.md) — Normalized chain events, indexed token data, Pulse, and realtime subscriptions.

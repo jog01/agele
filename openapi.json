@@ -8321,6 +8321,40 @@
           }
         }
       }
+    },
+    "/demo/logos/{file}": {
+      "get": {
+        "tags": [
+          "tokens"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "mint.webp"
+            },
+            "required": true,
+            "name": "file",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bundled demo token logo",
+            "content": {
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown demo logo"
+          }
+        }
+      }
     }
   },
   "webhooks": {}

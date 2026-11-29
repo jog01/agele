@@ -9,12 +9,14 @@ import { closeQueues } from "../jobs/queues";
 import { logger } from "../lib/logger";
 import { closeRedis } from "../lib/redis";
 import { initTelemetry, shutdownTelemetry } from "../lib/telemetry";
+import { prepareDemoLaunches } from "../services/chain-ingest/demo-state";
 
 await guardLiveStartup();
 initTelemetry();
 const container = createContainer();
 await container.feeSponsor.ready?.();
 const demoSocial = isDemoMode();
+if (env.CHAIN_SOURCE === "demo") await prepareDemoLaunches(getDb());
 if (demoSocial) {
   await seedSocialDemo(getDb());
   await seedDemoActivity(getDb());

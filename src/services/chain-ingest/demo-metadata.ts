@@ -1,37 +1,39 @@
-export type DemoTokenLabel = { name: string; symbol: string };
+import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
+import { env } from "../../config/env";
 
-export const demoTokenImage = (mint: string) =>
-  `https://api.dicebear.com/9.x/bottts-neutral/png?seed=${mint}`;
+type DemoLaunch = {
+  mint: string;
+  name: string;
+  symbol: string;
+  imageUrl: string;
+  decimals: number;
+  creator: string | null;
+  recordedAt: number;
+};
 
-export function demoMetadataUri(label: DemoTokenLabel, image: string) {
-  return `data:application/json,${encodeURIComponent(JSON.stringify({ ...label, image }))}`;
+let launches: readonly DemoLaunch[] | undefined;
+let byMint: Map<string, DemoLaunch> | undefined;
+
+export function demoLaunches(): readonly DemoLaunch[] {
+  launches ??= (
+    JSON.parse(gunzipSync(readFileSync(new URL("demo-launches.json.gz", import.meta.url))).toString()) as {
+      launches: DemoLaunch[];
+    }
+  ).launches;
+  return launches;
 }
 
-export class DemoTokenLabels {
-  private readonly names = new Set<string>();
-  private readonly symbols = new Set<string>();
+export function recordedLaunch(mint: string) {
+  byMint ??= new Map(demoLaunches().map((entry) => [entry.mint, entry]));
+  return byMint.get(mint);
+}
 
-  constructor(labels: readonly DemoTokenLabel[] = []) {
-    for (const { name, symbol } of labels) {
-      this.names.add(name.toLowerCase());
-      this.symbols.add(symbol.toLowerCase());
-    }
-  }
+export function demoAssetUrl(path: string) {
+  return new URL(path, env.DEMO_ASSET_ORIGIN ?? `http://localhost:${env.PORT}`).href;
+}
 
-  claim(mint: string, { name, symbol }: DemoTokenLabel, renameName = true, renameSymbol = true) {
-    const tag = mint.slice(0, 5).toUpperCase();
-    return {
-      name: renameName ? this.claimLabel(this.names, name, ` · ${tag}`) : name,
-      symbol: renameSymbol ? this.claimLabel(this.symbols, symbol, `-${tag}`) : symbol,
-    };
-  }
-
-  private claimLabel(used: Set<string>, base: string, suffix: string) {
-    let candidate = base;
-    for (let n = 1; used.has(candidate.toLowerCase()); n++) {
-      candidate = `${base}${suffix}${n === 1 ? "" : `-${n}`}`;
-    }
-    used.add(candidate.toLowerCase());
-    return candidate;
-  }
+export function demoMetadataUri(launch: DemoLaunch) {
+  const { name, symbol, imageUrl } = launch;
+  return `data:application/json,${encodeURIComponent(JSON.stringify({ name, symbol, image: demoAssetUrl(imageUrl) }))}`;
 }

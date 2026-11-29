@@ -81,6 +81,7 @@ describe("demo notification inbox", () => {
       target: { mint: SOL, symbol: "SOL", imageUrl: expect.stringMatching(/^https:\/\//) },
     });
     expect(page.items[0]?.actors).toHaveLength(3);
+    expect(JSON.stringify(page)).not.toContain('"imageUrl":"https://api.dicebear.com/');
     expect(page.items[1]).toMatchObject({ kind: "thesis_comment", readAt: null });
     const item = page.items[0]!;
     if (item.kind !== "thesis_like") throw new Error("Expected a thesis notification");

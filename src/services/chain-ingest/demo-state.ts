@@ -1,7 +1,7 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
-import { chainTokens, chainTrades } from "../../models/chain";
-import { type DemoTokenLabel, DemoTokenLabels, demoMetadataUri, demoTokenImage } from "./demo-metadata";
+import { chainCandles, chainTokens, chainTrades } from "../../models/chain";
+import { demoAssetUrl, demoLaunches, demoMetadataUri } from "./demo-metadata";
 import { repriceDemoChain } from "./demo-valuation";
 
 export const DEMO_ACTIVE_MARKETS = 48;
@@ -12,12 +12,56 @@ type DemoTrade = Pick<
 >;
 
 export type DemoState = {
-  labels: DemoTokenLabel[];
   markets: { mint: string; pool: string; migrated: boolean; trades: DemoTrade[] }[];
   tip: { time: number; nextTransactionIndex: number };
 };
 
-export function readDemoState(db: Db): Promise<DemoState | null> {
+type DemoStorage = Pick<Db, "execute" | "delete">;
+
+export async function clearDemoMarkets(tx: DemoStorage, mints: string[]) {
+  if (!mints.length) return;
+  await tx
+    .delete(chainCandles)
+    .where(and(eq(chainCandles.source, "demo"), inArray(chainCandles.mint, mints)));
+  await tx.delete(chainTrades).where(and(eq(chainTrades.source, "demo"), inArray(chainTrades.mint, mints)));
+  await tx.delete(chainTokens).where(and(eq(chainTokens.source, "demo"), inArray(chainTokens.mint, mints)));
+}
+
+async function upgradeDemoLaunches(tx: DemoStorage) {
+  const legacy = await tx.execute<{ mint: string }>(sql`
+    select mint from chain_tokens where source = 'demo'
+      and image_url = 'https://api.dicebear.com/9.x/bottts-neutral/png?seed=' || mint
+  `);
+  if (legacy.length) {
+    await tx.execute(sql`
+      update tokens t set image_url = null
+      from chain_tokens c where c.source = 'demo' and c.mint = t.mint and t.image_url = c.image_url
+        and c.image_url = 'https://api.dicebear.com/9.x/bottts-neutral/png?seed=' || c.mint
+        and not exists (select 1 from chain_tokens l where l.source = 'solana' and l.mint = t.mint)
+    `);
+    await clearDemoMarkets(
+      tx,
+      legacy.map(({ mint }) => mint),
+    );
+  }
+  const logos = demoLaunches().map((token) => ({
+    mint: token.mint,
+    image_url: demoAssetUrl(token.imageUrl),
+    metadata_uri: demoMetadataUri(token),
+  }));
+  await tx.execute(sql`
+    update chain_tokens c set image_url = b.image_url, metadata_uri = b.metadata_uri
+    from jsonb_to_recordset(${JSON.stringify(logos)}::jsonb) as b(mint text, image_url text, metadata_uri text)
+    where c.source = 'demo' and c.mint = b.mint and c.image_url is distinct from b.image_url
+  `);
+}
+
+export async function prepareDemoLaunches(db: Db) {
+  await db.transaction(upgradeDemoLaunches);
+}
+
+export async function readDemoState(db: Db): Promise<DemoState | null> {
+  await prepareDemoLaunches(db);
   return db.transaction(
     async (tx) => {
       const markets = await tx
@@ -33,39 +77,6 @@ export function readDemoState(db: Db): Promise<DemoState | null> {
         .limit(DEMO_ACTIVE_MARKETS);
       if (!markets.length) return null;
       await repriceDemoChain(tx);
-
-      const tokens = await tx
-        .select({
-          mint: chainTokens.mint,
-          name: chainTokens.name,
-          symbol: chainTokens.symbol,
-          imageUrl: chainTokens.imageUrl,
-        })
-        .from(chainTokens)
-        .where(eq(chainTokens.source, "demo"))
-        .orderBy(chainTokens.launchedAt, chainTokens.mint);
-      const generated = tokens.filter(({ mint, imageUrl }) => imageUrl === demoTokenImage(mint));
-      const other = tokens.filter(({ mint, imageUrl }) => imageUrl !== demoTokenImage(mint));
-      const names = new Set(other.map(({ name }) => name.toLowerCase()));
-      const symbols = new Set(other.map(({ symbol }) => symbol.toLowerCase()));
-      const allocator = new DemoTokenLabels(tokens);
-      const labels = other.map(({ name, symbol }) => ({ name, symbol }));
-      for (const { mint, name, symbol } of generated) {
-        const nameKey = name.toLowerCase();
-        const symbolKey = symbol.toLowerCase();
-        const renameName = names.has(nameKey);
-        const renameSymbol = symbols.has(symbolKey);
-        names.add(nameKey);
-        symbols.add(symbolKey);
-        const label = allocator.claim(mint, { name, symbol }, renameName, renameSymbol);
-        labels.push(label);
-        if (renameName || renameSymbol) {
-          await tx
-            .update(chainTokens)
-            .set({ ...label, metadataUri: demoMetadataUri(label, demoTokenImage(mint)) })
-            .where(and(eq(chainTokens.source, "demo"), eq(chainTokens.mint, mint)));
-        }
-      }
 
       const [trades, [lastTrade]] = await Promise.all([
         tx
@@ -108,7 +119,6 @@ export function readDemoState(db: Db): Promise<DemoState | null> {
           ? Number(lastTrade.orderKey.split(":")[1]) + (launchTime === time ? 2 : 1)
           : 1;
       return {
-        labels,
         markets: markets.reverse().map(({ mint, pool, migratedAt }) => ({
           mint,
           pool,

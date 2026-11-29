@@ -19,6 +19,13 @@ const EnvSchema = z
 
     DATABASE_URL: z.url().default("postgres://fomo:fomo@localhost:5432/fomo"),
     REDIS_URL: z.string().default("redis://localhost:6379"),
+    DEMO_ASSET_ORIGIN: z
+      .url()
+      .refine((value) => {
+        const url = new URL(value);
+        return ["https:", "http:"].includes(url.protocol) && url.href === `${url.origin}/`;
+      }, "Expected a public API origin without a path or credentials")
+      .optional(),
 
     PRIVY_APP_ID: z.string().optional(),
     PRIVY_APP_SECRET: z.string().optional(),

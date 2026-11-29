@@ -1,5 +1,5 @@
 import { httpInstrumentationMiddleware } from "@hono/otel";
-import { OpenAPIHono } from "@hono/zod-openapi";
+import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { Scalar } from "@scalar/hono-api-reference";
 import { cors } from "hono/cors";
 import { requestId } from "hono/request-id";
@@ -14,6 +14,7 @@ import { errorHandler, notFoundHandler } from "./middlewares/error-handler";
 import { requestLogger } from "./middlewares/request-logger";
 import { NotificationUpdateSchema } from "./schemas/notification";
 import { PriceTickSchema, PulseEventSchema, TradeSchema } from "./schemas/token";
+import { recordedLaunch } from "./services/chain-ingest/demo-metadata";
 import type { AppEnv } from "./types";
 
 export function createApp(container: Container) {
@@ -30,13 +31,45 @@ export function createApp(container: Container) {
 
   app.use(httpInstrumentationMiddleware({ serviceName: env.OTEL_SERVICE_NAME }));
   app.use(requestId());
-  app.use(secureHeaders());
+  const pageHeaders = secureHeaders();
+  const logoHeaders = secureHeaders({ crossOriginResourcePolicy: "cross-origin" });
+  app.use((c, next) => (c.req.path.startsWith("/demo/logos/") ? logoHeaders : pageHeaders)(c, next));
   app.use(cors({ origin: env.CORS_ORIGINS, credentials: true, exposeHeaders: ["X-Data-Source"] }));
   app.use(requestLogger);
   app.use(withContainer(container));
 
   app.route("/", healthController);
   app.route("/v1", v1);
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/demo/logos/{file}",
+      tags: ["tokens"],
+      request: { params: z.object({ file: z.string().openapi({ example: "mint.webp" }) }) },
+      responses: {
+        200: {
+          description: "Bundled demo token logo",
+          content: {
+            "image/webp": { schema: z.string().openapi({ format: "binary" }) },
+          },
+        },
+        404: { description: "Unknown demo logo" },
+      },
+    }),
+    (c) => {
+      const filename = c.req.param("file");
+      if (!filename.endsWith(".webp") || !recordedLaunch(filename.slice(0, -5))) return c.notFound();
+      return new Response(
+        Bun.file(new URL(`./services/chain-ingest/demo-logos/${filename}`, import.meta.url)),
+        {
+          headers: {
+            "Content-Type": "image/webp",
+            "Cache-Control": "public, max-age=3600",
+          },
+        },
+      );
+    },
+  );
   app.openAPIRegistry.register("PriceTick", PriceTickSchema);
   app.openAPIRegistry.register("PulseEvent", PulseEventSchema);
   app.openAPIRegistry.register("Trade", TradeSchema);

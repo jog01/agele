@@ -27,6 +27,47 @@ This fetches the public Binance Vision spot archives for SOL, JUP, BONK, WIF, TR
 
 The replay phase is anchored at a fixed UTC timestamp, not at process startup. The bars run forward, then backward with open and close exchanged, so the turn does not splice opposite ends of the recording. API candles are timestamped in the current UTC window; forming candles only include replay minutes up to the current minute. Historical prices are replayed one-minute closes. The volume is recorded quote volume; market cap uses replay price times circulating supply and liquidity is scaled from the recorded snapshot. Typical synthetic trades use observed average trade-size percentiles; seeded positions can be larger than an individual exchange print and are capped relative to recorded daily volume. Generated meme-coin purchases and sales are still denominated in SOL.
 
+## Recorded pump.fun launches
+
+```mermaid
+flowchart LR
+  A[Jupiter verified pump.fun identities] --> B[Pump.fun and Solana RPC metadata]
+  B --> C[IPFS image or Jupiter mirror fallback]
+  C --> D[Gzip fixture and checked-in WebP logos]
+  D --> E[Deterministic demo launch loop]
+  E --> F[SOL-denominated chain simulator]
+  D --> G[Backend logo route]
+  F --> H[Token detail, search and feed]
+  G --> H
+```
+
+Run `python3 scripts/record-demo-launches.py` from the root with Pillow
+installed. The keyless Jupiter Tokens V2 verified list supplies the real mint,
+name, ticker, decimals and creator. The recorder looks up the token's metadata
+URI via pump.fun's public listing or the on-chain Metaplex account, checks its
+image on public IPFS gateways, and uses Jupiter's image mirror only when the
+metadata image cannot be retrieved. Unreadable and duplicate logos and risky
+labels are excluded. The fixture records the original image URL, metadata URI
+when available, and the first pool's timestamp when recorded by Jupiter.
+Each retained logo is bundled as a 128×128 WebP. No third-party requests are
+needed to serve simulator launch images.
+
+The simulator sequences the fixture in recorded timestamp order, starting at
+a UTC-derived offset and advancing every ten demo minutes after startup. It
+resumes after the last persisted launch on restart and eventually loops; a
+mint that comes around again starts a new simulated curve and replaces its
+old demo chain history. This is a replay of real identities, not a record of
+those tokens' real trades. Demo startup retires the old generated markets and
+their simulator trades and candles and clears the old image from matching
+metadata cache entries without touching live indexed rows.
+
+Set `DEMO_ASSET_ORIGIN` to the public API origin (HTTPS for the web client)
+on both API and feed processes. The default for backend-only local testing is
+`http://localhost:$PORT`. The public, allowlisted
+`GET /demo/logos/{mint}.webp` route serves `image/webp`; unknown filenames
+return 404. No response shape changes: token detail, search, and new-listing or
+price-spike feed rows still use the existing `imageUrl` field.
+
 ## API contract
 
 Demo and live use the same response schemas. See [OpenAPI](../openapi.json) for query parameters and exact fields.
