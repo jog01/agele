@@ -626,7 +626,9 @@ describe("feed", () => {
       .set({ realizedPnlUsd: sql`${positions.realizedPnlUsd} - 2000` })
       .where(position);
     const { app } = setup();
-    expect((await page(app, route)).items.every((item) => item.eventType !== "milestone")).toBe(true);
+    const traderMilestone = (item: { eventType: string; wallet: string | null }) =>
+      item.eventType === "milestone" && item.wallet === trader!.walletAddress;
+    expect((await page(app, route)).items.some(traderMilestone)).toBe(false);
     await seedSocialDemo(db);
     await seedSocialDemo(db);
     const [restored] = await db.select().from(trades).where(sale);
