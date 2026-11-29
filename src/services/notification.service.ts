@@ -87,9 +87,9 @@ export class NotificationService {
     return this.repository.unreadCount(userId, demo, demoOnly);
   }
 
-  async markRead(userId: string, demo: boolean, itemId?: string, demoOnly = false) {
+  async markRead(userId: string, demo: boolean, itemId?: string) {
     if (demo) await this.repository.seedInbox(userId);
-    const { result, changed } = await this.repository.markRead(userId, demo, itemId, demoOnly);
+    const { result, changed } = await this.repository.markRead(userId, demo, itemId);
     if (!result) throw notFound("Notification");
     if (changed) await this.inboxChanged(userId);
     return result;

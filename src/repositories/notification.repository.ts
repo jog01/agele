@@ -91,9 +91,9 @@ export class PgNotificationRepository {
     return unreadCount(this.db, userId, demo, demoOnly);
   }
 
-  markRead(userId: string, demo: boolean, itemId?: string, demoOnly = false) {
+  markRead(userId: string, demo: boolean, itemId?: string) {
     return this.db.transaction(async (tx) => {
-      const match = sql`${belongsTo(userId, demo, demoOnly)}
+      const match = sql`${belongsTo(userId, demo, false)}
         ${itemId ? sql`and coalesce(group_key, id::text) = ${itemId}` : sql.empty()}`;
       const updated = await tx.execute(sql`
         update notifications set read_at = now() where ${match} and read_at is null
@@ -107,7 +107,7 @@ export class PgNotificationRepository {
       `)
         ).length > 0;
       return {
-        result: found ? await unreadCount(tx, userId, demo, demoOnly) : undefined,
+        result: found ? await unreadCount(tx, userId, demo, false) : undefined,
         changed: updated.count > 0,
       };
     });

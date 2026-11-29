@@ -13,7 +13,9 @@
 
 These routes normally require a valid Privy bearer token. The API matches the signed-in DID to its account; it never accepts a client-supplied recipient. With the demo chain source and indexed market provider, a signed-in account receives its own copy of the Postgres seed (`source: "demo"`).
 
-In that demo configuration, frontend `socialHeaders()` can send `X-Agele-Demo-Viewer: 1` without an `Authorization` header on `/v1/me/notifications` and its subroutes. This selects the fixed seeded viewer and exposes only demo notification rows. Read state and settings on this viewer are shared by its demo visitors. A supplied bearer takes precedence and must validate even if the demo header is also present. Live mode ignores the header: requests without a bearer receive `401`. Other routes, including `/v1/me` and the private WebSocket topic, do not accept this header as authentication.
+In that demo configuration, frontend `socialHeaders()` can send `X-Agele-Demo-Viewer: 1` without an `Authorization` header for `GET /v1/me/notifications` and `GET /v1/me/notifications/unread-count`. This selects the fixed seeded viewer and only reads demo notification rows. Production additionally requires `DEMO_KEYLESS_NOTIFICATIONS=true`. Mark-read and settings routes require a bearer; keep keyless read state in the browser. A supplied bearer takes precedence and must validate even if the demo header is present. Live mode ignores the header: requests without a bearer receive `401`. Other routes, including `/v1/me` and the private WebSocket topic, do not accept this header as authentication.
+
+Configure both `YELLOWSTONE_GRPC_URL` and `YELLOWSTONE_GRPC_TOKEN` to use Yellowstone, or leave both unset. Startup rejects a partial configuration.
 
 Each item includes `id`, `kind`, `createdAt`, nullable `readAt`, `actors` (up to three), `actorCount`, and a kind-specific `target`. A group stays unread as long as any event in it is unread.
 

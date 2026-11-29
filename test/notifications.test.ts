@@ -5,17 +5,7 @@ import { env } from "../src/config/env";
 import { getDb } from "../src/db/client";
 import { decimal } from "../src/lib/decimal";
 import { unauthorized } from "../src/lib/errors";
-import {
-  comments,
-  follows,
-  notificationSettings,
-  notifications,
-  positions,
-  theses,
-  trades,
-  users,
-  wallets,
-} from "../src/models";
+import { comments, follows, notifications, positions, theses, trades, users, wallets } from "../src/models";
 import { PgFollowRepository } from "../src/repositories/follow.repository";
 import { PgLeaderboardRepository } from "../src/repositories/leaderboard.repository";
 import {
@@ -123,7 +113,7 @@ describe("demo notification inbox", () => {
     expect(await (await get(count, secondHeaders)).json()).toEqual({ unreadCount: 3 });
   });
 
-  it("serves and writes only the fixed demo inbox with the exact header and no bearer", async () => {
+  it("reads only seeded demo rows and refuses keyless writes, settings and other me routes", async () => {
     const get = (path: string) => app.request(path, { headers: demoHeaders });
     const put = (path: string) => app.request(path, { method: "PUT", headers: demoHeaders });
     const readRows = () =>
@@ -140,12 +130,12 @@ describe("demo notification inbox", () => {
       expect(page.items.some((item) => item.id === privateRow.id)).toBe(false);
       const likes = page.items.find((item) => item.kind === "thesis_like")!;
       expect(await (await get(`${inbox}/unread-count`)).json()).toEqual({ unreadCount: 3 });
-      expect((await put(`${inbox}/${privateRow.id}/read`)).status).toBe(404);
-      expect(await (await put(`${inbox}/${encodeURIComponent(likes.id)}/read`)).json()).toEqual({
-        unreadCount: 2,
-      });
-      expect(await (await put(`${inbox}/read-all`)).json()).toEqual({ unreadCount: 0 });
-      expect((await readRows()).find((row) => row.id === privateRow.id)?.readAt).toBeNull();
+      expect((await put(`${inbox}/${privateRow.id}/read`)).status).toBe(401);
+      expect((await put(`${inbox}/${encodeURIComponent(likes.id)}/read`)).status).toBe(401);
+      expect((await put(`${inbox}/read-all`)).status).toBe(401);
+      expect((await readRows()).toSorted((a, b) => a.id.localeCompare(b.id))).toEqual(
+        original.toSorted((a, b) => a.id.localeCompare(b.id)),
+      );
 
       const alerts = { traderActivity: false, sound: true };
       const saved = await app.request(settings, {
@@ -153,21 +143,22 @@ describe("demo notification inbox", () => {
         headers: { ...demoHeaders, "content-type": "application/json" },
         body: JSON.stringify(alerts),
       });
-      expect(saved.status).toBe(200);
-      expect(await (await get(settings)).json()).toEqual(alerts);
+      expect(saved.status).toBe(401);
+      expect((await get(settings)).status).toBe(401);
       expect((await get("/v1/me")).status).toBe(401);
+      expect((await get("/v1/me/portfolio")).status).toBe(401);
+      expect((await get("/v1/me/portfolio/history")).status).toBe(401);
+      expect((await get("/v1/me/trades")).status).toBe(401);
       expect((await app.request(inbox, { headers: { "X-Agele-Demo-Viewer": viewer.id } })).status).toBe(401);
       expect(
         (await app.request(inbox, { headers: { ...demoHeaders, authorization: "Bearer invalid" } })).status,
       ).toBe(401);
       expect(
-        await (await app.request(settings, { headers: { ...demoHeaders, ...secondHeaders } })).json(),
-      ).toEqual({
-        traderActivity: true,
-        sound: false,
-      });
+        await (
+          await app.request(`${inbox}/unread-count`, { headers: { ...demoHeaders, ...headers } })
+        ).json(),
+      ).toEqual({ unreadCount: 0 });
     } finally {
-      await db.delete(notificationSettings).where(eq(notificationSettings.userId, DEMO_INBOX_USER_ID));
       for (const { id, readAt } of original) {
         await db.update(notifications).set({ readAt }).where(eq(notifications.id, id));
       }
@@ -199,6 +190,22 @@ describe("demo notification inbox", () => {
     } finally {
       env.MARKET_DATA_PROVIDER = provider;
       env.CHAIN_SOURCE = chain;
+    }
+  });
+
+  it("requires explicit opt-in for production keyless demo inbox access", async () => {
+    const nodeEnv = env.NODE_ENV;
+    const optIn = env.DEMO_KEYLESS_NOTIFICATIONS;
+    try {
+      env.NODE_ENV = "production";
+      env.DEMO_KEYLESS_NOTIFICATIONS = false;
+      expect((await app.request(inbox, { headers: demoHeaders })).status).toBe(401);
+      expect((await app.request(inbox, { headers })).status).toBe(200);
+      env.DEMO_KEYLESS_NOTIFICATIONS = true;
+      expect((await app.request(inbox, { headers: demoHeaders })).status).toBe(200);
+    } finally {
+      env.NODE_ENV = nodeEnv;
+      env.DEMO_KEYLESS_NOTIFICATIONS = optIn;
     }
   });
 });

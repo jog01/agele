@@ -52,7 +52,7 @@ export function createApp(container: Container) {
     in: "header",
     name: demoNotificationViewerHeader,
     description:
-      "Set to 1 to use the fixed seeded demo viewer on notification routes only, with the demo chain source and indexed market provider. A supplied bearer takes precedence and is always validated. Ignored in live mode.",
+      "Set to 1 for read-only access to the fixed seeded inbox and unread count in demo mode (demo chain and indexed market provider). Production also requires DEMO_KEYLESS_NOTIFICATIONS=true. A supplied bearer takes precedence. Ignored in live mode.",
   });
   app.doc31("/openapi.json", {
     openapi: "3.1.0",
