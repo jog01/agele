@@ -1,11 +1,41 @@
 import { describe, expect, it } from "bun:test";
-import { PriceTickSchema } from "../src/schemas/token";
+import { PriceTickSchema, TradeSchema } from "../src/schemas/token";
 import { LiveMarketDataProvider } from "../src/services/market-data/live.provider";
-import { createPricePoller } from "../src/ws/price-feed";
+import { MockMarketDataProvider } from "../src/services/market-data/mock.provider";
+import { createPricePoller, createRecordedTradePoller } from "../src/ws/price-feed";
 import prices from "./fixtures/jupiter-prices.json";
 import metadata from "./fixtures/jupiter-tokens.json";
 
 const mints = metadata.map((t) => t.id);
+it("streams new SOL and other seeded trades from the same stable replay used by REST", async () => {
+  let now = 1_800_000_000_000;
+  const clock = () => now;
+  const provider = new MockMarketDataProvider(clock);
+  const recorded = MockMarketDataProvider.mints;
+  const [sol, jup] = recorded;
+  const events: { topic: string; data: unknown }[] = [];
+  const tick = createRecordedTradePoller(
+    {
+      activeTopics: () => [`token:${sol}:trades`, `token:${jup}:trades`, "token:unknown:trades"],
+      publish: (topic, data) => {
+        events.push({ topic, data });
+      },
+    },
+    { mints: recorded, getRecentTrades: (mint, limit) => provider.getRecentTrades(mint, limit) },
+    clock,
+  );
+  await tick();
+  expect(events).toHaveLength(0);
+  now += 7_000;
+  await tick();
+  await tick();
+  expect(events.map(({ topic }) => topic)).toEqual([`token:${sol}:trades`, `token:${jup}:trades`]);
+  for (const { data } of events) {
+    const trade = TradeSchema.parse(data);
+    expect([trade]).toEqual(await provider.getRecentTrades(trade.mint, 1));
+  }
+});
+
 describe("WS live price polling", () => {
   function setup(fail = false) {
     let now = 1_800_000_000_000;
