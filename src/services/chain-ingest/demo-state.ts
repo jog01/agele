@@ -20,11 +20,16 @@ type DemoStorage = Pick<Db, "execute" | "delete">;
 
 export async function clearDemoMarkets(tx: DemoStorage, mints: string[]) {
   if (!mints.length) return;
+  const selectedMints = sql<string>`(select jsonb_array_elements_text(${JSON.stringify(mints)}::jsonb))`;
   await tx
     .delete(chainCandles)
-    .where(and(eq(chainCandles.source, "demo"), inArray(chainCandles.mint, mints)));
-  await tx.delete(chainTrades).where(and(eq(chainTrades.source, "demo"), inArray(chainTrades.mint, mints)));
-  await tx.delete(chainTokens).where(and(eq(chainTokens.source, "demo"), inArray(chainTokens.mint, mints)));
+    .where(and(eq(chainCandles.source, "demo"), inArray(chainCandles.mint, selectedMints)));
+  await tx
+    .delete(chainTrades)
+    .where(and(eq(chainTrades.source, "demo"), inArray(chainTrades.mint, selectedMints)));
+  await tx
+    .delete(chainTokens)
+    .where(and(eq(chainTokens.source, "demo"), inArray(chainTokens.mint, selectedMints)));
 }
 
 async function upgradeDemoLaunches(tx: DemoStorage) {
