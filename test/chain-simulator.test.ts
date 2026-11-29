@@ -187,6 +187,7 @@ describe("demo chain simulator", () => {
     const prior = used.buy(40_000_000_000n)!;
     const loadState = async () => ({
       labels: [],
+      missingArchiveMints: [],
       tip: { time, nextTransactionIndex: 20 },
       markets: [
         {
@@ -244,6 +245,7 @@ describe("demo chain simulator", () => {
       now,
       traders: [wallet],
       loadState: async () => ({
+        missingArchiveMints: [],
         tip: { time, nextTransactionIndex: 1 },
         markets: [
           {

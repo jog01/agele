@@ -89,8 +89,9 @@ against the SOL replay at the shifted time. No archive trades after the
 startup clock are backfilled. The forward simulator then produces demo trades
 and launches tokens from the separate metadata roster every ten minutes,
 skipping archived mints so their startup history is not erased by the cadence.
-Restarts resume persisted state. Startup retires previous synthetic-backfill
-markets without touching live indexed rows.
+Restarts resume persisted state and ingest archived launches missing from the
+demo database, even when unrelated simulated markets already exist. Startup
+does not retire markets in the current archive or touch live indexed rows.
 
 Production startup with the demo chain requires `DEMO_ASSET_ORIGIN` to be
 the public HTTPS API origin on both the API and feed processes.

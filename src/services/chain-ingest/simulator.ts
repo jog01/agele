@@ -134,7 +134,7 @@ class Simulation {
     this.live = true;
   }
 
-  restore({ markets, tip }: DemoState) {
+  restore({ markets, tip }: Pick<DemoState, "markets" | "tip">) {
     this.lastTime = tip.time;
     this.tx = tip.nextTransactionIndex;
     for (const { mint, pool, migrated, trades } of markets) {
@@ -262,12 +262,13 @@ class Simulation {
   }
 }
 
-function seedMarkets(origin: number, firstLaunch: number) {
+function seedMarkets(origin: number, firstLaunch: number, missing?: ReadonlySet<string>) {
   const fixture = demoLaunches();
   const launches = [...fixture.slice(firstLaunch), ...fixture.slice(0, firstLaunch)];
   const events: ChainEvent[] = [];
   const markets: DemoState["markets"] = [];
   for (const [index, launch] of launches.entries()) {
+    if (missing && !missing.has(launch.mint)) continue;
     const age = Math.round(
       oldestSeedAge * (youngestSeedAge / oldestSeedAge) ** (index / Math.max(1, launches.length - 1)),
     );
@@ -331,7 +332,7 @@ function seedMarkets(origin: number, firstLaunch: number) {
     events,
     state: {
       markets: markets.slice(-DEMO_ACTIVE_MARKETS),
-      tip: { time: last.blockTime!, nextTransactionIndex: last.transactionIndex + 1 },
+      tip: { time: last?.blockTime ?? 0, nextTransactionIndex: last ? last.transactionIndex + 1 : 0 },
     },
   };
 }
@@ -352,16 +353,18 @@ export class DemoChainSimulator implements ChainEventSource {
     );
     const state = await this.options.loadState?.();
     if (signal.aborted) return;
-    if (state) {
-      sim.restore(state);
-    } else {
-      const seeded = seedMarkets(origin, seed % demoLaunches().length);
+    const missing = state ? new Set(state.missingArchiveMints) : undefined;
+    const seeded = seedMarkets(origin, seed % demoLaunches().length, missing);
+    let current = state;
+    if (seeded.events.length) {
       await sink.ingest(seeded.events);
-      sim.restore(seeded.state);
+      if (signal.aborted) return;
+      current = await this.options.loadState?.();
     }
     if (signal.aborted) return;
+    sim.restore(current ?? seeded.state);
     sim.startLive();
-    let time = Math.max(now(), state?.tip.time ?? 0);
+    let time = Math.max(now(), current?.tip.time ?? 0);
     let nextLaunch = time + launchInterval;
     while (!signal.aborted) {
       time = Math.max(time, now());
