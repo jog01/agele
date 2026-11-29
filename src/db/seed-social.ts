@@ -270,8 +270,8 @@ export async function seedSocialDemo(db: Db, now = Date.now()) {
           );
       }
     }
-    const extra = metadata[index - 4];
-    if (extra && index < 8) {
+    const extra = index < 8 ? metadata[index - 4] : undefined;
+    if (extra) {
       // A second holding without a thesis, so holder filters have rows to drop.
       const amount = 2 * Math.max(2, Math.round((300 + index * 90) / extra.priceUsd));
       const usd = decimal(((extra.priceUsd * amount * 97) / 100).toFixed(2));
@@ -327,7 +327,12 @@ export async function seedSocialDemo(db: Db, now = Date.now()) {
     const fills = await db
       .select()
       .from(trades)
-      .where(and(eq(trades.userId, profile.id), inArray(trades.mint, [mint, sized.mint])))
+      .where(
+        and(
+          eq(trades.userId, profile.id),
+          inArray(trades.mint, extra ? [mint, sized.mint, extra.mint] : [mint, sized.mint]),
+        ),
+      )
       .orderBy(asc(trades.executedAt));
     const valueAt = async (time: number) => {
       const held = new Map<string, number>();
