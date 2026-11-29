@@ -52,15 +52,45 @@ when available, and the first pool's timestamp when recorded by Jupiter.
 Each retained logo is bundled as a 128×128 WebP. No third-party requests are
 needed to serve simulator launch images.
 
-The simulator sequences the fixture in recorded timestamp order, starting at
-a UTC-derived offset and advancing every ten demo minutes after startup. It
-resumes after the last persisted launch on restart and eventually loops; a
-mint that comes around again starts a new simulated curve and replaces its
-old demo chain history. This is a replay of real identities, not a record of
-those tokens' real trades. Demo startup retires old generated markets and
-markets whose bundled logos were removed from the fixture, along with their
-simulator trades and candles. It clears the old image from matching metadata
-cache entries without touching live indexed rows.
+The launch archive uses public Solana JSON-RPC to recover Pump.fun CreateEvent
+and SOL-denominated TradeEvents from each candidate's bonding curve. It keeps
+the first two hours, the first 1,000 trades, or the curve's completion, whichever
+comes first. Mints without a recoverable CreateEvent and contiguous early
+history are excluded rather than given synthetic backfill. The metadata-only
+candidate roster is separate from the verified launch histories.
+
+To regenerate the archive from the same set of candidates:
+
+```sh
+python3 scripts/record-demo-launches.py \
+  --archive-from src/services/chain-ingest/demo-launch-candidates.json.gz \
+  --archive-cache "$HOME/.cache/agele-launch-archive" \
+  --output "$HOME/demo-launches-archive.json.gz"
+```
+
+The cache is optional. It retains downloaded transactions and historical block
+order, so an interrupted run can resume partway through a mint. Completed
+histories are kept separately by window and trade cap. Repeat `--archive-mint`
+to reproduce a subset with the same cache.
+
+The checked-in archive contains VEIL, AgenC, MOODANG, RAGEGUY, ALPHA, and
+OFFCHAIN: 876 verified trades in 90,836 compressed bytes. Several bonding
+curves completed too quickly to produce multiple 15-minute candles. On
+startup, three of six launches can have only one 15-minute candle; do not add
+trades or extend the recorded span to pad coverage. CI checks that those
+launches do not become a majority. Run the stricter median-of-three target
+with `DEMO_STRICT_LAUNCH_COVERAGE=1 bun test test/feed-system-rows.test.ts`.
+
+On initial startup, demo launches are dated from three minutes to three days
+old on a deterministic, logarithmic spread. Launches and visible trades go
+through the same chain ingestion as subsequent events, with recorded time
+offsets, trader, raw amounts and signatures; their USD amounts are quoted
+against the SOL replay at the shifted time. No archive trades after the
+startup clock are backfilled. The forward simulator then produces demo trades
+and launches tokens from the separate metadata roster every ten minutes,
+skipping archived mints so their startup history is not erased by the cadence.
+Restarts resume persisted state. Startup retires previous synthetic-backfill
+markets without touching live indexed rows.
 
 Production startup with the demo chain requires `DEMO_ASSET_ORIGIN` to be
 the public HTTPS API origin on both the API and feed processes.

@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { chainCandles, chainTokens, chainTrades } from "../../models/chain";
 import { demoAssetUrl } from "../demo-assets";
-import { demoLaunches, demoMetadataUri } from "./demo-metadata";
+import { demoLaunchCandidates, demoLaunchVersion, demoMetadataUri } from "./demo-metadata";
 import { repriceDemoChain } from "./demo-valuation";
 
 export const DEMO_ACTIVE_MARKETS = 48;
@@ -34,12 +34,15 @@ export async function clearDemoMarkets(tx: DemoStorage, mints: string[]) {
 }
 
 async function upgradeDemoLaunches(tx: DemoStorage) {
-  const fixture = demoLaunches();
+  const fixture = demoLaunchCandidates();
   const retired = sql`c.source = 'demo' and (
     c.image_url = 'https://api.dicebear.com/9.x/bottts-neutral/png?seed=' || c.mint
     or (
       right(c.image_url, length('/demo/logos/' || c.mint || '.webp')) = '/demo/logos/' || c.mint || '.webp'
-      and c.mint not in (select jsonb_array_elements_text(${JSON.stringify(fixture.map(({ mint }) => mint))}::jsonb))
+      and (
+        c.mint not in (select jsonb_array_elements_text(${JSON.stringify(fixture.map(({ mint }) => mint))}::jsonb))
+        or position(${demoLaunchVersion} in coalesce(c.metadata_uri, '')) = 0
+      )
     )
   )`;
   const removed = await tx.execute<{ mint: string }>(sql`

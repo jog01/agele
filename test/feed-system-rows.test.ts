@@ -24,7 +24,7 @@ import { socialDemoFixture, testApp } from "./helpers";
 
 const db = getDb();
 const fixture = socialDemoFixture();
-const start = Date.now() - 20 * 60 * 1000;
+const start = Math.floor((Date.now() - 20 * 60_000) / 900_000) * 900_000;
 const ingested: ChainEvent[] = [];
 const market = createMarketDataProvider();
 const app = testApp({ market, tokens: new TokenService(market) });
@@ -52,12 +52,12 @@ beforeAll(async () => {
   await fixture.setUp();
   const sink = new IngestService(db, { publish() {} }, new DemoSolUsdPrice(), demoChainFacts, () => start);
   const stop = new AbortController();
-  await new DemoChainSimulator({ seed: 4004, now: () => start, historyHours: 2 }).run(
+  await new DemoChainSimulator({ now: () => start }).run(
     {
       ingest: async (events) => {
         ingested.push(...events);
         await sink.ingest(events);
-        if (events.some((event) => (event.blockTime ?? 0) >= Math.floor(start / 1000))) stop.abort();
+        stop.abort();
       },
     },
     stop.signal,
@@ -162,10 +162,7 @@ describe("feed system rows", () => {
     const { tokens } = z.object({ tokens: z.array(TokenSchema) }).parse(await response.json());
     const mints = tokens.map(({ mint }) => mint);
     const recorded = new Set(MockMarketDataProvider.mints);
-    expect(mints).toContainAllValues([
-      ...recorded,
-      ...ingested.filter((e) => e.kind === "TokenLaunched").map((e) => e.mint),
-    ]);
+    expect(mints).toEqual(expect.arrayContaining([...recorded]));
     expect(new Set(mints).size).toBe(mints.length);
     expect(tokens.map(({ volume24hUsd }) => volume24hUsd)).toEqual(
       tokens.map(({ volume24hUsd }) => volume24hUsd).sort((a, b) => b - a),
@@ -221,6 +218,36 @@ describe("feed system rows", () => {
     }
     expect(gapCount).toBeGreaterThan(0);
   }, 10_000);
+
+  it("does not let single-candle demo launches dominate trending", async () => {
+    const response = await app.request("/v1/tokens/trending?limit=50");
+    expect(response.status).toBe(200);
+    const { tokens } = z.object({ tokens: z.array(TokenSchema) }).parse(await response.json());
+    const launches = new Set(
+      ingested.filter((event) => event.kind === "TokenLaunched").map(({ mint }) => mint),
+    );
+    if (MockMarketDataProvider.mints.length + launches.size <= 50)
+      expect(tokens.map(({ mint }) => mint)).toEqual(expect.arrayContaining([...launches]));
+    const launchCandles = await Promise.all(
+      tokens
+        .filter(({ mint }) => launches.has(mint))
+        .map(async ({ mint }) => {
+          const response = await app.request(`/v1/tokens/${mint}/candles?interval=15m&limit=300`);
+          expect(response.status).toBe(200);
+          return z.object({ candles: z.array(CandleSchema) }).parse(await response.json()).candles.length;
+        }),
+    );
+    launchCandles.sort((a, b) => a - b);
+    expect(launchCandles.length).toBeGreaterThan(2);
+    const distribution = `startup launch candle counts: ${launchCandles.join(", ")}`;
+    expect(launchCandles.filter((count) => count <= 1).length * 2, distribution).toBeLessThanOrEqual(
+      launchCandles.length,
+    );
+    const lower = launchCandles[Math.floor((launchCandles.length - 1) / 2)]!;
+    const upper = launchCandles[Math.floor(launchCandles.length / 2)]!;
+    if (Bun.env.DEMO_STRICT_LAUNCH_COVERAGE === "1")
+      expect((lower + upper) / 2, distribution).toBeGreaterThanOrEqual(3);
+  });
 
   it("upgrades every seeded trader to a bundled avatar without changing real users", async () => {
     const seeded = and(eq(users.demo, true), like(users.privyDid, "demo:agele:%"));
