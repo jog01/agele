@@ -17,6 +17,7 @@ import { UserTradesSchema } from "../src/schemas/portfolio";
 import { TraderConnectionsSchema, TraderPositionSchema, TraderProfileSchema } from "../src/schemas/trader";
 import { USDC_MINT } from "../src/services/helius-parser";
 import { LeaderboardService } from "../src/services/leaderboard.service";
+import { demoPrice } from "../src/services/market-data/demo-replay";
 import { MockMarketDataProvider } from "../src/services/market-data/mock.provider";
 import { PortfolioService } from "../src/services/portfolio.service";
 import { LEADERBOARD_WINDOWS } from "../src/services/social/leaderboard-store";
@@ -474,14 +475,15 @@ describe("public trader profiles", () => {
     });
   });
 
-  it("interpolates the demo change baseline at the exact start of a bounded window", async () => {
+  it("values demo holdings at the exact window start without counting an in-window buy", async () => {
     const hour = 3_600_000;
     const now = Date.UTC(2026, 0, 11, 14, 30);
-    const userId = ids[2]!;
+    const userId = ids[3]!;
     const repo = new PgPortfolioRepository(db);
+    const replay = new MockMarketDataProvider(() => now);
     const history = new PortfolioService(
       repo,
-      market,
+      replay,
       {
         getBalances: async () => {
           throw new Error("must not request balances");
@@ -489,18 +491,54 @@ describe("public trader profiles", () => {
       },
       () => now,
     );
-    await repo.upsertHourlyPositions(userId, new Date(now - 24.5 * hour), "8");
-    await repo.upsertHourlyPositions(userId, new Date(now - 23.5 * hour), "20");
-    await repo.upsertSnapshot(userId, "2026-01-04", "999", "6");
-    await repo.upsertSnapshot(userId, "2026-01-05", "999", "30");
-    for (const [range, hours, baseline] of [
-      ["24h", 24, 14],
-      ["7d", 7 * 24, 20.5],
-    ] as const) {
-      const result = await history.getPublicPositionsHistory(userId, range, true);
-      expect(result.points[0]).toEqual({ time: (now - hours * hour) / 1000, valueUsd: baseline });
-      expect(result.points.at(-1)).toEqual({ time: now / 1000, valueUsd: 30 });
-      expect("changeUsd" in result && result.changeUsd).toBe(30 - baseline);
+    const writer = new PgTradeRepository(db);
+    try {
+      for (const [age, amount] of [
+        [7 * 24, "2"],
+        [23.75, "3"],
+      ] as const) {
+        await writer.record({
+          userId,
+          wallet: wallets[3]!,
+          mint: SOL,
+          signature: `demo:${crypto.randomUUID()}`,
+          timestamp: (now - age * hour) / 1000,
+          decimals: 9,
+          symbol: "SOL",
+          name: "Solana",
+          imageUrl: null,
+          side: "buy",
+          amount: decimal(amount),
+          usd: decimal("100"),
+          quoteMint: USDC_MINT,
+          quoteAmount: decimal("100"),
+        });
+      }
+      await repo.upsertHourlyPositions(userId, new Date(now - 24.5 * hour), "200");
+      await repo.upsertHourlyPositions(userId, new Date(now - 23.5 * hour), "500");
+      await repo.upsertSnapshot(userId, "2026-01-04", "999", "0");
+      await repo.upsertSnapshot(userId, "2026-01-05", "999", "200");
+      for (const [range, hours] of [
+        ["24h", 24],
+        ["7d", 7 * 24],
+      ] as const) {
+        const start = (now - hours * hour) / 1000;
+        const baseline = 2 * demoPrice(SOL, start)!;
+        const latest = 5 * demoPrice(SOL, now / 1000)!;
+        const result = await history.getPublicPositionsHistory(userId, range, true);
+        expect(result.points[0]).toEqual({ time: start, valueUsd: baseline });
+        expect(result.points.at(-1)).toEqual({ time: now / 1000, valueUsd: latest });
+        expect("changeUsd" in result && result.changeUsd).toBe(latest - baseline);
+      }
+    } finally {
+      for (const table of [
+        schema.trades,
+        schema.positions,
+        schema.publicPortfolioHourly,
+        schema.portfolioSnapshots,
+      ]) {
+        await db.delete(table).where(inArray(table.userId, [userId]));
+      }
     }
   });
 

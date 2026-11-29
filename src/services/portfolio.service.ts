@@ -3,6 +3,7 @@ import { badRequest } from "../lib/errors";
 import type { PgPortfolioRepository, TradeCursor } from "../repositories/portfolio.repository";
 import { SOL_MINT } from "./helius-parser";
 import type { MarketDataProvider } from "./market-data";
+import { demoPrice } from "./market-data/demo-replay";
 import type { PositionQuote } from "./market-data/position-quotes";
 import type { WalletBalanceProvider } from "./wallet-balance.provider";
 
@@ -137,17 +138,9 @@ export class PortfolioService {
       while (points.length && points.at(-1)!.time >= current.time) points.pop();
       if (days) {
         baselineTime = current.time - days * 86_400;
-        if (points[0] && points[0].time < baselineTime) {
-          const before = points.shift()!;
-          const after = points[0];
-          if (after?.time === before.time + step / 1000) {
-            const progress = (baselineTime - before.time) / (after.time - before.time);
-            points.unshift({
-              time: baselineTime,
-              valueUsd: before.valueUsd + progress * (after.valueUsd - before.valueUsd),
-            });
-          }
-        }
+        const baseline = await this.demoPositionsValueAt(userId, baselineTime, hourly);
+        while (points[0] && points[0].time <= baselineTime) points.shift();
+        if (baseline !== null) points.unshift({ time: baselineTime, valueUsd: baseline });
       }
       points.push(current);
     }
@@ -164,6 +157,21 @@ export class PortfolioService {
       changePct:
         changeUsd !== null && first && first.valueUsd > 0 ? (changeUsd / first.valueUsd) * 100 : null,
     };
+  }
+
+  private async demoPositionsValueAt(userId: string, time: number, hourly: boolean) {
+    const at = new Date(time * 1000);
+    const holdings = await this.repository.positionsAt(userId, at);
+    const open = holdings.filter(({ quantity }) => Number(quantity) > 0);
+    const priced = open.map(({ mint, quantity }) => ({
+      quantity: Number(quantity),
+      price: demoPrice(mint, time),
+    }));
+    if (holdings.length && priced.every(({ price }) => price !== null)) {
+      return priced.reduce((value, { quantity, price }) => value + quantity * price!, 0);
+    }
+    const snapshot = await this.repository.positionSnapshotAtOrBefore(userId, at, hourly);
+    return snapshot == null ? null : Number(snapshot);
   }
 
   async getTrades(userId: string, limit: number, cursor?: string) {

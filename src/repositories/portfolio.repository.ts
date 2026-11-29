@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, lt, lte, or, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import {
   portfolioSnapshots,
@@ -70,6 +70,43 @@ export class PgPortfolioRepository {
       .from(publicPortfolioHourly)
       .where(and(eq(publicPortfolioHourly.userId, userId), gte(publicPortfolioHourly.hour, start)))
       .orderBy(publicPortfolioHourly.hour);
+  }
+
+  positionsAt(userId: string, at: Date) {
+    return this.db
+      .select({
+        mint: trades.mint,
+        quantity: sql<string>`coalesce(sum(case when ${trades.side} = 'buy' then ${trades.tokenAmount} else -${trades.tokenAmount} end)
+          filter (where ${trades.executedAt} <= ${at.toISOString()}::timestamptz), 0)`,
+      })
+      .from(trades)
+      .where(eq(trades.userId, userId))
+      .groupBy(trades.mint);
+  }
+
+  async positionSnapshotAtOrBefore(userId: string, at: Date, hourly: boolean) {
+    if (hourly) {
+      const [row] = await this.db
+        .select({ valueUsd: publicPortfolioHourly.valueUsd })
+        .from(publicPortfolioHourly)
+        .where(and(eq(publicPortfolioHourly.userId, userId), lte(publicPortfolioHourly.hour, at)))
+        .orderBy(desc(publicPortfolioHourly.hour))
+        .limit(1);
+      return row?.valueUsd;
+    }
+    const [row] = await this.db
+      .select({ valueUsd: portfolioSnapshots.positionsValueUsd })
+      .from(portfolioSnapshots)
+      .where(
+        and(
+          eq(portfolioSnapshots.userId, userId),
+          isNotNull(portfolioSnapshots.positionsValueUsd),
+          lte(portfolioSnapshots.day, at.toISOString().slice(0, 10)),
+        ),
+      )
+      .orderBy(desc(portfolioSnapshots.day))
+      .limit(1);
+    return row?.valueUsd;
   }
 
   async upsertHourlyPositions(userId: string, hour: Date, valueUsd: string) {
