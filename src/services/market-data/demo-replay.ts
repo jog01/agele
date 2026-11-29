@@ -48,6 +48,32 @@ export function demoPrice(mint: string, time: number): number | null {
   return asset ? barAt(asset, time, 60)[3] : null;
 }
 
+export type ReplaySpikeWindow = Pick<CandleDto, "open" | "close" | "volume"> & {
+  mint: string;
+  bucket: number;
+  market_cap_usd: number;
+};
+
+export function replaySpikeWindows(step: number, minPct: number, minVolume: number) {
+  const { start, end, replayEnd, assets } = recording();
+  const period = (end - start) * 2;
+  const alignedStart = Math.floor((replayEnd - (end - start)) / step) * step;
+  const windows: ReplaySpikeWindow[] = [];
+  for (const [mint, asset] of Object.entries(assets)) {
+    for (let bucket = alignedStart; bucket < alignedStart + period; bucket += step) {
+      const open = barAt(asset, bucket, 60)[0];
+      const close = barAt(asset, bucket + step - 60, 60)[3];
+      if (open <= 0 || close < open * (1 + minPct / 100)) continue;
+      let volume = 0;
+      for (let at = bucket; at < bucket + step; at += 60) volume += barAt(asset, at, 60)[4];
+      if (volume >= minVolume) {
+        windows.push({ mint, bucket, open, close, volume, market_cap_usd: close * asset.supply });
+      }
+    }
+  }
+  return { period, windows, mints: Object.keys(assets) };
+}
+
 export function demoCandles(mint: string, interval: IntervalValue, limit: number, now: number): CandleDto[] {
   const asset = recording().assets[mint];
   if (!asset) return [];

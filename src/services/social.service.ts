@@ -143,6 +143,7 @@ export class SocialService {
           if (!inMarketCap(row.marketCapUsd)) return null;
           const demo = system.source === "demo";
           const metadata = (demo && (await tokenDetail(row.mint, demo))) || row;
+          if (metadata.name === null || metadata.symbol === null) return null;
           const base = {
             id: row.id,
             mint: row.mint,
