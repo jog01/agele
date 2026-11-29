@@ -62,15 +62,13 @@ export function demoCandles(mint: string, interval: IntervalValue, limit: number
     let low = Infinity;
     let close = 0;
     let volume = 0;
-    for (let at = time; at <= end; ) {
-      const sampleStep = step >= 300 && at + 299 <= end ? 300 : 60;
-      const bar = barAt(asset, at, sampleStep);
+    for (let at = time; at <= end; at += 60) {
+      const bar = barAt(asset, at, 60);
       first ??= bar;
       high = Math.max(high, bar[1]);
       low = Math.min(low, bar[2]);
       close = bar[3];
       volume += bar[4];
-      at += sampleStep;
     }
     candles.push({ time, open: first![0], high, low, close, volume });
   }

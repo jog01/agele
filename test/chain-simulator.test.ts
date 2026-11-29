@@ -9,6 +9,8 @@ import { resolveMetadata } from "../src/services/chain-ingest/metadata";
 import { Curve, DemoChainSimulator, DemoSolUsdPrice } from "../src/services/chain-ingest/simulator";
 import { ChainEventSchema } from "../src/services/chain-ingest/validation";
 import { YellowstoneSource } from "../src/services/chain-ingest/yellowstone";
+import { demoCandles, demoPrice } from "../src/services/market-data/demo-replay";
+import { MockMarketDataProvider } from "../src/services/market-data/mock.provider";
 
 const wallet = "11111111111111111111111111111111";
 const now = () => 1_800_000_005_000;
@@ -29,6 +31,13 @@ async function generate(seed: number) {
 }
 
 describe("demo chain simulator", () => {
+  it("closes reverse replay buckets at their last visible minute quote", () => {
+    const mint = MockMarketDataProvider.mints[1]!;
+    const end = Date.parse("2026-11-29T00:04:59Z") / 1000;
+    const [bucket] = demoCandles(mint, "5m", 1, end);
+    expect(bucket!.close).toBe(demoPrice(mint, end));
+  });
+
   it("selects the simulator, demo price and local chain facts together", async () => {
     const settings = loadEnv({ YELLOWSTONE_GRPC_URL: "https://yellowstone.example.com" });
     expect(settings.CHAIN_SOURCE).toBe("demo");
