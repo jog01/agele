@@ -1,5 +1,7 @@
 # Fee-payer security policy
 
+This policy governs the signed-in `POST /v1/swaps` build (`{inputMint, outputMint, amount, slippageBps?}`) and `POST /v1/swaps/{requestId}/submit` (`{signedTransaction}`). The client receives an unsigned transaction and request ID at build, then execution status at submit; it does not receive co-signed bytes. See the [swap flow](flows.md#trade-quote-review-sign-receipt) and [OpenAPI](../openapi.json) for the full shapes.
+
 Status: v0.1 policy, binding for the backend fee-payer service.
 Owner: onchain security.
 Applies to: every transaction the backend signs with the fee-payer key (gasless Jupiter Swap V2 swaps and gasless withdrawals).

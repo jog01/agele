@@ -2,6 +2,8 @@
 
 This design does not change runtime behavior. Demo remains the default for v0.2: previews use demo data and static fee estimates without live keys; no real signing or submission. Today sponsorship is off by default and build/submit reject with the disabled sponsor ([env](../src/config/env.ts), [container](../src/container.ts), [SwapService](../src/services/trading/swap.service.ts)).
 
+The current [swap API contract](flows.md#trade-quote-review-sign-receipt) covers the public quote and bearer-authenticated build, submit, status, and list endpoints, with request and response shapes in [OpenAPI](../openapi.json). The fee presets and Jito controls below are proposals, not fields in that contract.
+
 ## 1. SOL is the quote; USD is the accounting unit
 
 Use SOL-denominated pairs for the SOL pools on pump.fun, PumpSwap, Raydium, and Meteora. The buy ticket takes SOL; the sell ticket takes token quantity and shows expected and minimum receive in SOL. USD is derived display, not a second execution amount. The [swap API](../src/schemas/swap.ts) already takes explicit input/output mints and base-unit strings: use the wrapped SOL mint (`So11111111111111111111111111111111111111112`, 9 decimals) as the SOL pair identifier ([mint list](../src/services/sponsor/swap-mints.ts), [parser](../src/services/helius-parser.ts)). The mint identifier does not promise native settlement.

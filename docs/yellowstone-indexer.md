@@ -23,6 +23,20 @@ flowchart LR
     Cursor -- Replay on reconnect --> Stream
 ```
 
+## API contract
+
+Yellowstone is a feed-process input, not a separate public endpoint. The same
+[OpenAPI](../openapi.json) routes serve the indexed results:
+
+| Endpoint | Response |
+| --- | --- |
+| `GET /v1/tokens/{mint}` | `Token` metadata, price, volume, market cap, liquidity, and holder count. |
+| `GET /v1/tokens/{mint}/candles` | `{candles: [{time, open, high, low, close, volume}]}`, with bucket timestamps in Unix seconds. |
+| `GET /v1/tokens/{mint}/trades` | `{trades: Trade[]}`; each trade has a signature, mint, side, trader, token amount, USD amount and price, and Unix timestamp. |
+| `GET /v1/pulse` | `{source, new, finalStretch, migrated}`, with `PulseToken` arrays and `source: "indexed"` for live chain data. |
+
+The [ingest contract](ingest.md) describes the realtime topics and delivery model.
+
 ## Configuration and recovery
 
 - Leave `YELLOWSTONE_GRPC_URL` and `YELLOWSTONE_GRPC_TOKEN` blank for demo

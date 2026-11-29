@@ -75,6 +75,12 @@ the token so an old owner cannot delete a successor's lease.
 
 ## Operational semantics and limits
 
+The [REST contract](../openapi.json) defines `GET /health` as
+`{status, uptimeSec, marketData}` and `POST /v1/webhooks/helius` as an
+authenticated enhanced-transaction batch that returns `202 {queued}` once
+the transactions are queued. See the [ingest guide](ingest.md) for public
+market-data responses and WebSocket subscriptions.
+
 HELIUS_WEBHOOK_SECRET enables the Redis leaderboard projection; without it,
 rankings read PostgreSQL directly and scheduled rebuilds are no-ops. See
 [social store](social.md) for source labels and seed behavior. Trade-index

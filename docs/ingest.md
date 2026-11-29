@@ -37,6 +37,12 @@ flowchart LR
 
 ## Trade, candles and realtime
 
+The [REST contract](../openapi.json) exposes `GET /v1/tokens/{mint}` as
+`Token`, `GET /v1/tokens/{mint}/candles` as `{candles: Candle[]}`, and
+`GET /v1/tokens/{mint}/trades` as `{trades: Trade[]}`. Subscribe on
+`/ws` to `token:<mint>:trades` for a `Trade` payload or
+`token:<mint>:price` for `{mint, priceUsd, marketCapUsd, time}`.
+
 Prices are SOL lamports / 1e9, divided by token UI amount, multiplied by SOL/USD.
 Volumes are USD. One-minute candles update on every newly accepted trade;
 older fills can adjust the open, close, high or low, using event order for ties

@@ -7,8 +7,10 @@ wallets), or case-insensitive prefixes of the handle or display name. Prefix
 queries can start with `@`. The response includes up to 30 traders, with exact
 wallet matches first, then exact handles, then handle and wallet order.
 
+The [OpenAPI](../openapi.json) response is
+`{tokens: Token[], tokensUnavailable: boolean, traders: TraderSearchResult[]}`.
 Each trader returns `wallet`, `handle`, nullable `displayName` and `avatarUrl`,
-and `source` (`demo` for a seeded profile, `indexed` otherwise). Use the
+`verified` (boolean), and `source` (`demo` for a seeded profile, `indexed` otherwise). Use the
 returned wallet to open `GET /v1/traders/{wallet}`. If the token provider is
 unavailable, the response still contains trader matches and any indexed token
 matches, with `tokensUnavailable: true`.

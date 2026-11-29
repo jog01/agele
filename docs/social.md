@@ -19,6 +19,21 @@ part of this check.
 Social content and reactions require verified Privy identity; anonymous readers can
 record thesis opens. Seeded accounts are not login identities.
 
+## API contract
+
+The generated [OpenAPI contract](../openapi.json) defines the full REST schemas.
+
+| Read endpoint | Response |
+| --- | --- |
+| `GET /v1/feed` | `{items: FeedItem[], nextCursor}`; filter opt-in event types with `types`. |
+| `GET /v1/feed/{key}/comments` | `{comments: Comment[], nextCursor}`; posting a reply returns a `Comment`. |
+| `GET /v1/tokens/{mint}/theses/{thesisId}` | Versioned thesis thread with pinned version and replies. |
+| `GET /v1/traders/{wallet}/positions/{mint}` | `TraderPosition` with chronological fills and position analytics. |
+| `GET /v1/traders/{wallet}/positions/{mint}/transactions` | `{positionId, total, totalInvestedUsd, nextPage, transactions}`; each transaction extends `UserTrade` with nullable `marketCapUsd`. |
+| `GET /v1/traders/{wallet}/followers`; `GET /v1/traders/{wallet}/following` | `{users, nextCursor}`. |
+| `GET /v1/traders/{wallet}/portfolio/history` | `{points: [{time, valueUsd}], changeUsd?, changePct?}`. |
+| `GET /v1/leaderboard`; `GET /v1/leaderboard/positions` | `{window, entries}` for traders; additionally `nextCursor` for closed positions. |
+
 ## Trader verification badge
 
 The backend stores the badge as `users.verified` (default `false`). This is separate from Privy authentication and is not writable via the public API. The demo seed marks Northstar and two other fictional traders as verified, including on existing demo stores after migration.
@@ -31,7 +46,18 @@ flowchart LR
   A --> E[Feed authors and group members]
 ```
 
-`verified` is a boolean on trader entries in `/v1/search`, trader profiles, token trader rows, enriched token holders, and both leaderboards. It is also present on trader-authored feed items, group members, and discussion comments. Feed system rows have no trader badge; holders not matched to an Agele trader still return `trader: null`. See [OpenAPI](../openapi.json) for the exact responses.
+`verified` is a required boolean wherever the following badge-bearing trader shape appears. See [OpenAPI](../openapi.json) for the full response schemas.
+
+| Read endpoint | Badge field |
+| --- | --- |
+| `GET /v1/search` | `traders[].verified` |
+| `GET /v1/traders/{wallet}` | `verified` |
+| `GET /v1/tokens/{mint}/traders` | `traders[].verified` |
+| `GET /v1/tokens/{mint}/holders` | `holders[].trader.verified` when the holder is matched to an Agele trader; otherwise `trader: null` |
+| `GET /v1/leaderboard` | `entries[].verified` |
+| `GET /v1/leaderboard/positions` | `entries[].trader.verified` |
+| `GET /v1/feed` | `items[].verified` on trader-authored items; `items[].members[].verified` on multi-user items; price spikes and new listings have no badge |
+| `GET /v1/feed/{key}/comments` | `comments[].verified` |
 
 ```mermaid
 erDiagram
@@ -101,7 +127,7 @@ sequenceDiagram
   database rejects repeated text in a one-minute window and allows up to five
   posts per minute per author. The hook is injectable for additional moderation;
   no third-party or AI moderation service is configured by default.
-- All feed cards expose `likeCount`, `replyCount` (including nested replies),
+- Discussion-enabled feed cards expose `likeCount`, `replyCount` (including nested replies),
   and `viewerLiked` (false for anonymous viewers). Thesis cards retain their
   existing thread and reaction routes and their `likes`/`likedByMe` fields.
   For other cards use the opaque `discussionKey`: read or post replies at
@@ -187,8 +213,12 @@ flowchart TD
   share its limit.
 - The public `portfolio/history` route excludes cash and linked-wallet
   balances. In `24h` it reads hourly UTC public-position snapshots; `7d`
-  and `30d` read daily snapshots. Absolute and percentage change are null
-  when a window endpoint is missing; percent is also null from a zero
+  and `30d` read daily snapshots. Demo responses end at today's current
+  replay-valued positions, not a cash balance. Bounded demo ranges value the
+  starting holdings from fills at or before the exact start and that minute's
+  replay price, falling back to a snapshot at or before the start when needed.
+  Absolute and percentage change are null when a window endpoint is missing;
+  percent is also null from a zero
   baseline. `all` keeps the points-only response. Legacy equity-only snapshots
   are omitted.
 - `GET /v1/leaderboard/positions` ranks closed positions (first buy until
