@@ -11,6 +11,12 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Privy access token"
+      },
+      "demoNotificationViewer": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Agele-Demo-Viewer",
+        "description": "Set to 1 to use the fixed seeded demo viewer on notification routes only, with the demo chain source and indexed market provider. A supplied bearer takes precedence and is always validated. Ignored in live mode."
       }
     },
     "schemas": {
@@ -5045,9 +5051,12 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "demoNotificationViewer": []
           }
         ],
-        "description": "Newest notifications first, including seeded data for the signed-in user in demo mode.",
+        "description": "Newest notifications first, including seeded data for demo viewers and signed-in demo users.",
         "parameters": [
           {
             "schema": {
@@ -5092,7 +5101,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token",
+            "description": "Missing or invalid bearer token, or no valid demo viewer header in demo mode",
             "content": {
               "application/json": {
                 "schema": {
@@ -5122,6 +5131,9 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "demoNotificationViewer": []
           }
         ],
         "responses": {
@@ -5136,7 +5148,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token",
+            "description": "Missing or invalid bearer token, or no valid demo viewer header in demo mode",
             "content": {
               "application/json": {
                 "schema": {
@@ -5166,6 +5178,9 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "demoNotificationViewer": []
           }
         ],
         "parameters": [
@@ -5202,7 +5217,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token",
+            "description": "Missing or invalid bearer token, or no valid demo viewer header in demo mode",
             "content": {
               "application/json": {
                 "schema": {
@@ -5242,6 +5257,9 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "demoNotificationViewer": []
           }
         ],
         "responses": {
@@ -5256,7 +5274,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token",
+            "description": "Missing or invalid bearer token, or no valid demo viewer header in demo mode",
             "content": {
               "application/json": {
                 "schema": {
@@ -5286,6 +5304,9 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "demoNotificationViewer": []
           }
         ],
         "responses": {
@@ -5300,7 +5321,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token",
+            "description": "Missing or invalid bearer token, or no valid demo viewer header in demo mode",
             "content": {
               "application/json": {
                 "schema": {
@@ -5328,6 +5349,9 @@
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "demoNotificationViewer": []
           }
         ],
         "requestBody": {
@@ -5362,7 +5386,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid token",
+            "description": "Missing or invalid bearer token, or no valid demo viewer header in demo mode",
             "content": {
               "application/json": {
                 "schema": {

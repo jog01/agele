@@ -36,6 +36,7 @@ export class NotificationService {
     source: NotificationPage["source"],
     limit: number,
     cursor?: string,
+    demoOnly = false,
   ): Promise<NotificationPage> {
     if (source === "demo") await this.repository.seedInbox(userId);
     const rows = await this.repository.list(
@@ -43,6 +44,7 @@ export class NotificationService {
       source === "demo",
       limit + 1,
       cursor ? parseCursor(cursor) : undefined,
+      demoOnly,
     );
     const last = rows[limit - 1];
     return {
@@ -80,14 +82,14 @@ export class NotificationService {
     return settings;
   }
 
-  async unreadCount(userId: string, demo: boolean) {
+  async unreadCount(userId: string, demo: boolean, demoOnly = false) {
     if (demo) await this.repository.seedInbox(userId);
-    return this.repository.unreadCount(userId, demo);
+    return this.repository.unreadCount(userId, demo, demoOnly);
   }
 
-  async markRead(userId: string, demo: boolean, itemId?: string) {
+  async markRead(userId: string, demo: boolean, itemId?: string, demoOnly = false) {
     if (demo) await this.repository.seedInbox(userId);
-    const { result, changed } = await this.repository.markRead(userId, demo, itemId);
+    const { result, changed } = await this.repository.markRead(userId, demo, itemId, demoOnly);
     if (!result) throw notFound("Notification");
     if (changed) await this.inboxChanged(userId);
     return result;

@@ -11,7 +11,9 @@
 | GET | `/v1/me/notifications/settings` | Get the signed-in account's `{traderActivity, sound}` settings. Defaults are `true` and `false`, respectively. |
 | PUT | `/v1/me/notifications/settings` | Replace both boolean settings and notify the account's connected devices. |
 
-Every route requires a valid Privy bearer token. The API matches the signed-in DID to its account; it never accepts a client-supplied recipient. With the demo chain source and indexed market provider, a signed-in account receives its own copy of the Postgres seed (`source: "demo"`) so read state stays private. Demo mode needs sign-in for this feature; it removes the need for live market and chain keys, not the need for authentication.
+These routes normally require a valid Privy bearer token. The API matches the signed-in DID to its account; it never accepts a client-supplied recipient. With the demo chain source and indexed market provider, a signed-in account receives its own copy of the Postgres seed (`source: "demo"`).
+
+In that demo configuration, frontend `socialHeaders()` can send `X-Agele-Demo-Viewer: 1` without an `Authorization` header on `/v1/me/notifications` and its subroutes. This selects the fixed seeded viewer and exposes only demo notification rows. Read state and settings on this viewer are shared by its demo visitors. A supplied bearer takes precedence and must validate even if the demo header is also present. Live mode ignores the header: requests without a bearer receive `401`. Other routes, including `/v1/me` and the private WebSocket topic, do not accept this header as authentication.
 
 Each item includes `id`, `kind`, `createdAt`, nullable `readAt`, `actors` (up to three), `actorCount`, and a kind-specific `target`. A group stays unread as long as any event in it is unread.
 
@@ -35,6 +37,8 @@ flowchart LR
 ```
 
 ## Realtime
+
+The keyless demo viewer uses HTTP only. Use the authenticated flow below for realtime delivery.
 
 1. Call `GET /v1/me` to establish the account. Use `walletAddress` or, if absent, the linked Solana address (primary first, then address order).
 2. On `/ws`, send `{"op":"authenticate","token":"<Privy access token>"}`. Wait for `{"type":"authenticated"}`, then subscribe with `{"op":"subscribe","topic":"user:<wallet>:notifications"}`. The gateway only authorizes the account's own topic.

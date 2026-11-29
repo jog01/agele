@@ -5,7 +5,17 @@ import { env } from "../src/config/env";
 import { getDb } from "../src/db/client";
 import { decimal } from "../src/lib/decimal";
 import { unauthorized } from "../src/lib/errors";
-import { comments, follows, notifications, positions, theses, trades, users, wallets } from "../src/models";
+import {
+  comments,
+  follows,
+  notificationSettings,
+  notifications,
+  positions,
+  theses,
+  trades,
+  users,
+  wallets,
+} from "../src/models";
 import { PgFollowRepository } from "../src/repositories/follow.repository";
 import { PgLeaderboardRepository } from "../src/repositories/leaderboard.repository";
 import {
@@ -39,6 +49,7 @@ describe("demo notification inbox", () => {
   const viewer = account("demo-viewer");
   const second = account("demo-second");
   const headers = { authorization: "Bearer demo" };
+  const demoHeaders = { "X-Agele-Demo-Viewer": "1" };
   const secondHeaders = { authorization: "Bearer second" };
   const app = testApp({
     auth: {
@@ -112,13 +123,82 @@ describe("demo notification inbox", () => {
     expect(await (await get(count, secondHeaders)).json()).toEqual({ unreadCount: 3 });
   });
 
-  it("requires a bearer in live mode", async () => {
-    const original = env.MARKET_DATA_PROVIDER;
+  it("serves and writes only the fixed demo inbox with the exact header and no bearer", async () => {
+    const get = (path: string) => app.request(path, { headers: demoHeaders });
+    const put = (path: string) => app.request(path, { method: "PUT", headers: demoHeaders });
+    const readRows = () =>
+      db.select().from(notifications).where(eq(notifications.recipientId, DEMO_INBOX_USER_ID));
+    const original = await readRows();
+    const privateRow = original.find((row) => row.eventKey === privateKey)!;
     try {
-      env.MARKET_DATA_PROVIDER = "live";
-      expect((await app.request(inbox)).status).toBe(401);
+      const response = await get(inbox);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      const page = NotificationPageSchema.parse(await response.json());
+      expect(page.source).toBe("demo");
+      expect(page.items).toHaveLength(5);
+      expect(page.items.some((item) => item.id === privateRow.id)).toBe(false);
+      const likes = page.items.find((item) => item.kind === "thesis_like")!;
+      expect(await (await get(`${inbox}/unread-count`)).json()).toEqual({ unreadCount: 3 });
+      expect((await put(`${inbox}/${privateRow.id}/read`)).status).toBe(404);
+      expect(await (await put(`${inbox}/${encodeURIComponent(likes.id)}/read`)).json()).toEqual({
+        unreadCount: 2,
+      });
+      expect(await (await put(`${inbox}/read-all`)).json()).toEqual({ unreadCount: 0 });
+      expect((await readRows()).find((row) => row.id === privateRow.id)?.readAt).toBeNull();
+
+      const alerts = { traderActivity: false, sound: true };
+      const saved = await app.request(settings, {
+        method: "PUT",
+        headers: { ...demoHeaders, "content-type": "application/json" },
+        body: JSON.stringify(alerts),
+      });
+      expect(saved.status).toBe(200);
+      expect(await (await get(settings)).json()).toEqual(alerts);
+      expect((await get("/v1/me")).status).toBe(401);
+      expect((await app.request(inbox, { headers: { "X-Agele-Demo-Viewer": viewer.id } })).status).toBe(401);
+      expect(
+        (await app.request(inbox, { headers: { ...demoHeaders, authorization: "Bearer invalid" } })).status,
+      ).toBe(401);
+      expect(
+        await (await app.request(settings, { headers: { ...demoHeaders, ...secondHeaders } })).json(),
+      ).toEqual({
+        traderActivity: true,
+        sound: false,
+      });
     } finally {
-      env.MARKET_DATA_PROVIDER = original;
+      await db.delete(notificationSettings).where(eq(notificationSettings.userId, DEMO_INBOX_USER_ID));
+      for (const { id, readAt } of original) {
+        await db.update(notifications).set({ readAt }).where(eq(notifications.id, id));
+      }
+    }
+  });
+
+  it("ignores the demo viewer header in live mode and requires a valid bearer", async () => {
+    const provider = env.MARKET_DATA_PROVIDER;
+    const chain = env.CHAIN_SOURCE;
+    try {
+      for (const [market, source] of [
+        ["live", "demo"],
+        ["indexed", "solana"],
+      ] as const) {
+        env.MARKET_DATA_PROVIDER = market;
+        env.CHAIN_SOURCE = source;
+        expect((await app.request(inbox)).status).toBe(401);
+        expect((await app.request(inbox, { headers: demoHeaders })).status).toBe(401);
+        expect(
+          (await app.request(inbox, { headers: { ...demoHeaders, authorization: "Bearer invalid" } })).status,
+        ).toBe(401);
+        const signedIn = await app.request(inbox, { headers: { ...demoHeaders, ...headers } });
+        expect(signedIn.status).toBe(200);
+        expect(NotificationPageSchema.parse(await signedIn.json())).toMatchObject({
+          source: "indexed",
+          items: [],
+        });
+      }
+    } finally {
+      env.MARKET_DATA_PROVIDER = provider;
+      env.CHAIN_SOURCE = chain;
     }
   });
 });
