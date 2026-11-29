@@ -17,6 +17,7 @@ import { createMarketDataProvider } from "../src/services/market-data";
 import { IndexedMarketDataProvider } from "../src/services/market-data/indexed.provider";
 import { LiveMarketDataProvider } from "../src/services/market-data/live.provider";
 import { MockMarketDataProvider } from "../src/services/market-data/mock.provider";
+import { createPositionQuote } from "../src/services/market-data/position-quotes";
 import { TokenService } from "../src/services/token.service";
 import { SOL, socialDemoFixture, testApp } from "./helpers";
 
@@ -120,6 +121,25 @@ afterAll(async () => {
 });
 
 describe("chain ingestion and indexed market data", () => {
+  it("quotes a simulator mint from live markets for non-seeded positions only", async () => {
+    const { sink } = setup();
+    const fixture = demoLaunches()[0]!;
+    mints.push(fixture.mint);
+    const demo = { ...launch(fixture.mint), metadataUri: demoMetadataUri(fixture) };
+    const live = launch(fixture.mint, "solana");
+    await sink.ingest([demo, trade(demo, 1)]);
+    await sink.ingest([live, trade(live, 1, 7000, 3_000_000_000)]);
+    const demoMarket = new IndexedMarketDataProvider(db, {
+      source: "demo",
+      upstream: new MockMarketDataProvider(),
+      solUsd,
+      now: () => (time + 100) * 1000,
+    });
+    const quote = createPositionQuote({ getToken: async () => null }, demoMarket);
+    expect((await quote(fixture.mint, true))?.priceUsd).toBe(100);
+    expect((await quote(fixture.mint, false))?.priceUsd).toBe(300);
+  });
+
   it("lists persisted seeded owners rather than generated wallets for recorded SOL", async () => {
     const fixture = socialDemoFixture();
     await fixture.setUp();
