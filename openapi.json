@@ -2773,6 +2773,9 @@
                   "trade"
                 ]
               },
+              "name": {
+                "type": "string"
+              },
               "wallet": {
                 "type": "string"
               },
@@ -2841,6 +2844,7 @@
               "viewerLiked",
               "discussionKey",
               "kind",
+              "name",
               "wallet",
               "side",
               "amountUsd",
@@ -3261,6 +3265,9 @@
               "mint": {
                 "type": "string"
               },
+              "name": {
+                "type": "string"
+              },
               "symbol": {
                 "type": "string"
               },
@@ -3316,6 +3323,7 @@
             "required": [
               "id",
               "mint",
+              "name",
               "symbol",
               "imageUrl",
               "createdAt",
@@ -3337,6 +3345,9 @@
                 "format": "uuid"
               },
               "mint": {
+                "type": "string"
+              },
+              "name": {
                 "type": "string"
               },
               "symbol": {
@@ -3387,6 +3398,7 @@
             "required": [
               "id",
               "mint",
+              "name",
               "symbol",
               "imageUrl",
               "createdAt",

@@ -4,17 +4,21 @@ import { getDb } from "../src/db/client";
 import { chainCandles, chainEvents, chainTokens, chainTrades, users } from "../src/models";
 import { PgSocialRepository } from "../src/repositories/social.repository";
 import { type FeedItemDto, FeedSchema } from "../src/schemas/social";
+import { TokenSchema } from "../src/schemas/token";
 import type { ChainEvent } from "../src/services/chain-ingest/events";
 import { IngestService } from "../src/services/chain-ingest/service";
 import { DemoChainSimulator, DemoSolUsdPrice, demoChainFacts } from "../src/services/chain-ingest/simulator";
+import { createMarketDataProvider } from "../src/services/market-data";
 import { decodeCursor } from "../src/services/social/cursor";
+import { TokenService } from "../src/services/token.service";
 import { socialDemoFixture, testApp } from "./helpers";
 
 const db = getDb();
 const fixture = socialDemoFixture();
 const start = Date.now() - 20 * 60 * 1000;
 const ingested: ChainEvent[] = [];
-const app = testApp();
+const market = createMarketDataProvider();
+const app = testApp({ market, tokens: new TokenService(market) });
 
 async function feed(query: string) {
   const res = await app.request(`/v1/feed?${query}`);
@@ -68,6 +72,23 @@ afterAll(async () => {
 });
 
 describe("feed system rows", () => {
+  it("uses token detail metadata for increased, price-spike and new-listing rows", async () => {
+    for (const type of ["increased", "price-spike", "new-listing"] as const) {
+      const { items } = await feed(`types=${type}&limit=3`);
+      expect(items.length).toBeGreaterThan(0);
+      for (const item of items) {
+        const response = await app.request(`/v1/tokens/${item.mint}`);
+        expect(response.status).toBe(200);
+        const { mint, name, symbol, imageUrl } = TokenSchema.parse(await response.json());
+        expect(item).toMatchObject({ mint, name, symbol, imageUrl });
+        if (type === "increased") {
+          expect(imageUrl).not.toBeNull();
+          expect(imageUrl).not.toContain("dicebear");
+        }
+      }
+    }
+  });
+
   it("lists every demo launch as a new-listing row, newest first, across pages", async () => {
     const launches = ingested.filter((event) => event.kind === "TokenLaunched");
     const rows = (await all("types=new-listing")).filter((row) => launches.some((l) => l.mint === row.mint));

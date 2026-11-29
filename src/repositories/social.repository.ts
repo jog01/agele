@@ -26,6 +26,7 @@ type PostInput = Pick<
 type FeedDiscussion = typeof feedDiscussions.$inferInsert;
 type FeedRow = Omit<CommentDto, "kind"> & {
   kind: FeedItemDto["kind"];
+  name: string;
   side: "buy" | "sell";
   amountUsd: number;
   tokenAmount: number;
@@ -76,6 +77,7 @@ export type SystemFeedRow = {
   id: string;
   kind: "price-spike" | "new-listing";
   mint: string;
+  name: string;
   symbol: string;
   imageUrl: string | null;
   createdAt: number;
@@ -130,13 +132,13 @@ export class PgSocialRepository {
       (select ${spikeId} as id, 'price-spike' as kind, s.mint, c.symbol, c.image_url as "imageUrl",
         (s.bucket + ${window})::float8 as "createdAt", ${cap} as "marketCapUsd",
         ((s.close / s.open - 1) * 100)::float8 as "priceChangePct", s.close::float8 as "priceUsd",
-        s.volume::float8 as "volumeUsd", c.venue, c.creator
+        s.volume::float8 as "volumeUsd", c.venue, c.creator, c.name
        from spikes s join chain_tokens c on c.source = ${source} and c.mint = s.mint
        where s.bucket + ${window} <= extract(epoch from now()) ${after(sql`s.bucket + ${window}`, spikeId)}
        order by 6 desc, 1 desc limit ${limit + 1})
       union all
       (select ${listingId}, 'new-listing', c.mint, c.symbol, c.image_url, c.launched_at::float8, ${cap},
-        null, c.price_usd, null, c.venue, c.creator
+        null, c.price_usd, null, c.venue, c.creator, c.name
        from chain_tokens c
        where c.source = ${source} ${scopedMint} ${enabled("new-listing")} ${after(sql`c.launched_at`, listingId)}
        order by 6 desc, 1 desc limit ${limit + 1})
@@ -259,7 +261,7 @@ export class PgSocialRepository {
       )
       select page.*, ${seconds} as "createdAt", ${wallet} as wallet, ${handle} as handle,
         case when coalesce(page.demo, u.demo) then 'demo' else 'indexed' end as source,
-        u.avatar_url as "avatarUrl", coalesce(u.verified, false) as verified, u.bio, token.symbol, token.image_url as "imageUrl",
+        u.avatar_url as "avatarUrl", coalesce(u.verified, false) as verified, u.bio, token.name, token.symbol, token.image_url as "imageUrl",
         th.position_id as "positionId",
         case when page.kind = 'multi-user' then (
           select coalesce(jsonb_agg(jsonb_build_object('wallet', m.wallet, 'handle', m.handle,
@@ -332,6 +334,7 @@ export class PgSocialRepository {
             ...base,
             discussionKey: row.discussionKey!,
             kind,
+            name: row.name,
             side: row.side,
             amountUsd: row.amountUsd,
             tokenAmount: row.tokenAmount,

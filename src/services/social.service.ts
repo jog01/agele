@@ -69,6 +69,7 @@ export class SocialService {
     const wallets = input.scope === "following" ? await this.follows.listWallets(viewerId!) : undefined;
     const types = input.types?.split(",");
     const quote = cachePositionQuotes(this.positionQuote);
+    const tokenDetail = cachePositionQuotes((mint) => this.tokens.getToken(mint));
     const portfolios = new Map<string, Promise<number | null>>();
     const portfolioValue = (userId: string) => {
       const cached = portfolios.get(userId);
@@ -137,29 +138,34 @@ export class SocialService {
           null,
         );
       const fresh = (key: FeedCursor) => boundary === null || compareKeys(key, boundary) >= 0;
-      const systemItems = system.items.filter(fresh).map(({ kind, ...row }): FeedItemDto | null => {
-        if (!inMarketCap(row.marketCapUsd)) return null;
-        const base = {
-          id: row.id,
-          mint: row.mint,
-          symbol: row.symbol,
-          imageUrl: row.imageUrl,
-          createdAt: row.createdAt,
-          source: system.source === "demo" ? ("demo" as const) : ("indexed" as const),
-          marketCapUsd: row.marketCapUsd,
-        };
-        return kind === "price-spike"
-          ? {
-              ...base,
-              kind,
-              eventType: kind,
-              priceChangePct: row.priceChangePct,
-              windowSeconds: 15 * 60,
-              priceUsd: row.priceUsd,
-              volumeUsd: row.volumeUsd,
-            }
-          : { ...base, kind, eventType: kind, venue: row.venue, creator: row.creator };
-      });
+      const systemItems = await Promise.all(
+        system.items.filter(fresh).map(async ({ kind, ...row }): Promise<FeedItemDto | null> => {
+          if (!inMarketCap(row.marketCapUsd)) return null;
+          const demo = system.source === "demo";
+          const metadata = (demo && (await tokenDetail(row.mint, demo))) || row;
+          const base = {
+            id: row.id,
+            mint: row.mint,
+            name: metadata.name,
+            symbol: metadata.symbol,
+            imageUrl: metadata.imageUrl,
+            createdAt: row.createdAt,
+            source: demo ? ("demo" as const) : ("indexed" as const),
+            marketCapUsd: row.marketCapUsd,
+          };
+          return kind === "price-spike"
+            ? {
+                ...base,
+                kind,
+                eventType: kind,
+                priceChangePct: row.priceChangePct,
+                windowSeconds: 15 * 60,
+                priceUsd: row.priceUsd,
+                volumeUsd: row.volumeUsd,
+              }
+            : { ...base, kind, eventType: kind, venue: row.venue, creator: row.creator };
+        }),
+      );
       const socialItems = await Promise.all(
         batch.items.filter(fresh).map(async ({ userId, ...item }) => {
           const seeded = item.source === "demo";
@@ -191,6 +197,14 @@ export class SocialService {
             }
           }
           if (types && !types.includes(item.eventType)) return null;
+          if (seeded && item.kind === "trade" && item.eventType === "increased") {
+            const metadata = await tokenDetail(item.mint, seeded);
+            if (metadata) {
+              item.name = metadata.name;
+              item.symbol = metadata.symbol;
+              item.imageUrl = metadata.imageUrl;
+            }
+          }
           if (
             input.minPriceSinceFirstBuyPct !== undefined &&
             (item.kind !== "trade" ||
