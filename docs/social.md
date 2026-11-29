@@ -129,15 +129,18 @@ sequenceDiagram
   holdings (the representative trader on a group card), and cap and change
   since a position's first buy use current market data. Missing prices are
   excluded when a matching price filter is requested.
-- System rows have no trader and no thread. They are read from the chain
-  ingest tables of the active chain source (the demo simulator in demo mode,
-  Yellowstone once its credentials are set), so `source` is `demo` or
-  `indexed` accordingly. A new-listing row is a token launch. A price-spike
-  row is a completed 15-minute UTC window whose last close is at least 25%
-  above its first open on at least $1,000 of volume, dated at the window's
-  end; each page scans whole windows in the 24 hours before its cursor and
-  then jumps to the newest older candle. Their market cap is
-  the token's current indexed price times its supply. They appear only in the
+- System rows have no trader and no thread. New listings come from the
+  active chain source; price spikes use its indexed minute candles or, for
+  recorded demo tokens, the same replayed minute bars as the token chart.
+  Both use the same rule: a completed 15-minute UTC window with at least
+  $1,000 in volume and a close at least 25% above its first open, or at least
+  5% when the closing price times token supply is $100M or more. These
+  defaults are configurable via `PRICE_SPIKE_SMALL_CAP_MIN_PCT`,
+  `PRICE_SPIKE_LARGE_CAP_MIN_PCT`, and `PRICE_SPIKE_LARGE_CAP_USD`.
+  The timestamp is the window end, and the row reports its close, percent
+  change, volume, and closing market cap. Indexed pages scan whole windows
+  and jump to older candles; recorded rows use each qualifying window's latest
+  completed occurrence in the replay loop. System rows appear only in the
   global scope and are left out whenever a trader filter is set (`wallet`,
   `minSizeUsd`, `minPortfolioUsd`, `minPriceSinceFirstBuyPct`).
 
@@ -151,7 +154,7 @@ flowchart TD
     V -- yes --> S{Trader types requested?}
     V -- yes --> Y{System types requested, global scope, no trader filter?}
     S -- yes --> T[Trades, theses, milestones, new traders, multi-user groups<br/>PostgreSQL social store]
-    Y -- yes --> C[New listings and 15-minute price spikes<br/>chain_tokens and chain_candles_1m]
+    Y -- yes --> C[New listings and 15-minute price spikes<br/>indexed candles or recorded demo replay]
     T --> M[Merge by createdAt and id, newest first<br/>up to the older boundary of the two batches]
     C --> M
     M --> F[Episodes: bought, increased, closed, positionId<br/>market cap, portfolio and first-buy filters]

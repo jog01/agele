@@ -56,6 +56,9 @@ const EnvSchema = z
     SPONSOR_REFERRAL_ACCOUNT: z.string().optional(),
     SPONSOR_REFERRAL_FEE_BPS: z.coerce.number().int().min(50).max(255).default(50),
     BIRDEYE_API_KEY: z.string().optional(),
+    PRICE_SPIKE_LARGE_CAP_USD: z.coerce.number().positive().default(100_000_000),
+    PRICE_SPIKE_LARGE_CAP_MIN_PCT: z.coerce.number().positive().default(5),
+    PRICE_SPIKE_SMALL_CAP_MIN_PCT: z.coerce.number().positive().default(25),
     MARKET_DATA_PROVIDER: z
       .enum(["indexed", "live", "mock"])
       .default("indexed")
@@ -63,6 +66,10 @@ const EnvSchema = z
 
     OTEL_SERVICE_NAME: z.string().default("fomo-api"),
     OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
+  })
+  .refine((v) => v.PRICE_SPIKE_LARGE_CAP_MIN_PCT <= v.PRICE_SPIKE_SMALL_CAP_MIN_PCT, {
+    message: "Large-cap price-spike threshold must not exceed the small-cap threshold",
+    path: ["PRICE_SPIKE_LARGE_CAP_MIN_PCT"],
   })
   .refine((v) => !v.FEE_PAYER_SECRET || v.NODE_ENV === "development", {
     message: "FEE_PAYER_SECRET is development-only",

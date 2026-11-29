@@ -1,4 +1,5 @@
 import { and, asc, eq, gte, sql } from "drizzle-orm";
+import { env } from "../config/env";
 import type { Db } from "../db/client";
 import { AppError } from "../lib/errors";
 import {
@@ -16,6 +17,7 @@ import {
 import type { CommentDto, FeedDiscussionTarget, FeedItemDto } from "../schemas/social";
 import type { TokenDto } from "../schemas/token";
 import type { EventRef } from "../services/chain-ingest/events";
+import { replaySpikeWindows } from "../services/market-data/demo-replay";
 import { encodeCursor, type FeedCursor } from "../services/social/cursor";
 import { insertNotifications, type NotificationDelivery } from "./notification.repository";
 
@@ -26,6 +28,7 @@ type PostInput = Pick<
 type FeedDiscussion = typeof feedDiscussions.$inferInsert;
 type FeedRow = Omit<CommentDto, "kind"> & {
   kind: FeedItemDto["kind"];
+  name: string;
   side: "buy" | "sell";
   amountUsd: number;
   tokenAmount: number;
@@ -68,15 +71,16 @@ function eventId(key: ReturnType<typeof sql>) {
 }
 
 const spikeWindow = 15 * 60;
-const spikeMinPct = 25;
 const spikeMinVolumeUsd = 1_000;
 const spikeLookback = 24 * 3600;
+let replay: ReturnType<typeof replaySpikeWindows> | undefined;
 
 export type SystemFeedRow = {
   id: string;
   kind: "price-spike" | "new-listing";
   mint: string;
-  symbol: string;
+  name: string | null;
+  symbol: string | null;
   imageUrl: string | null;
   createdAt: number;
   marketCapUsd: number | null;
@@ -106,37 +110,66 @@ export class PgSocialRepository {
     const window = sql.raw(String(spikeWindow));
     const scopedMint = mint ? sql`and c.mint = ${mint}` : sql.empty();
     const bucket = sql`(c.time / ${window}) * ${window}`;
-    const endSeconds = cursor?.createdAt ?? Math.floor(Date.now() / 1000);
+    const now = Math.floor(Date.now() / 1000);
+    const endSeconds = cursor?.createdAt ?? now;
     const scanStart = Math.floor((endSeconds - this.spikeLookbackSeconds) / spikeWindow) * spikeWindow;
     const end = sql`${endSeconds}::bigint`;
     const spikeId = eventId(sql`'price-spike:' || ${source} || ':' || s.mint || ':' || s.bucket`);
     const listingId = eventId(sql`'new-listing:' || ${source} || ':' || c.mint`);
     const cap = sql`case when c.price_usd > 0 then c.price_usd * c.total_supply_raw::float8 / 10 ^ c.decimals end`;
+    const indexedSpikeCap = sql`b.close * c.total_supply_raw::float8 / 10 ^ c.decimals`;
     const after = (time: ReturnType<typeof sql>, id: ReturnType<typeof sql>) =>
       cursor ? sql`and (${time}, ${id}) < (${cursor.createdAt}::bigint, ${cursor.id}::uuid)` : sql.empty();
     const enabled = (type: string) => (types.includes(type) ? sql.empty() : sql`and false`);
+    const withReplay = this.chainSource === "demo" && types.includes("price-spike");
+    if (withReplay) {
+      replay ??= replaySpikeWindows(spikeWindow, env.PRICE_SPIKE_LARGE_CAP_MIN_PCT, spikeMinVolumeUsd);
+    }
+    const recording = withReplay ? replay : undefined;
+    const recordedWindows = recording?.windows
+      .filter((row) => !mint || mint === row.mint)
+      .map((row) => ({
+        ...row,
+        bucket:
+          row.bucket + Math.floor((now - spikeWindow - row.bucket) / recording.period) * recording.period,
+      }));
+    const excludeRecorded = recording
+      ? sql`and c.mint not in (${sql.join(
+          recording.mints.map((mint) => sql`${mint}`),
+          sql`, `,
+        )})`
+      : sql.empty();
     const rows = await this.db.execute<SystemFeedRow>(sql`
-      with spikes as (
+      with buckets as (
         select c.mint, ${bucket} as bucket,
           (array_agg(c.open order by c.time))[1] as open,
           (array_agg(c.close order by c.time desc))[1] as close, sum(c.volume) as volume
         from chain_candles_1m c
-        where c.source = ${source} ${scopedMint} ${enabled("price-spike")}
+        where c.source = ${source} ${scopedMint} ${enabled("price-spike")} ${excludeRecorded}
           and c.time >= ${scanStart}::bigint and c.time < ${end}
         group by 1, 2
-        having (array_agg(c.close order by c.time desc))[1] >= (array_agg(c.open order by c.time))[1] * ${1 + spikeMinPct / 100}::float8
-          and (array_agg(c.open order by c.time))[1] > 0 and sum(c.volume) >= ${spikeMinVolumeUsd}::float8
+      ), spikes as (
+        select b.*, ${indexedSpikeCap} as market_cap_usd, c.symbol, c.image_url, c.venue, c.creator, c.name
+        from buckets b join chain_tokens c on c.source = ${source} and c.mint = b.mint
+        union all
+        select r.*, null, null, null, null, null
+        from jsonb_to_recordset(${JSON.stringify(recordedWindows ?? [])}::jsonb)
+          as r(mint text, bucket bigint, open float8, close float8, volume float8, market_cap_usd float8)
       )
-      (select ${spikeId} as id, 'price-spike' as kind, s.mint, c.symbol, c.image_url as "imageUrl",
-        (s.bucket + ${window})::float8 as "createdAt", ${cap} as "marketCapUsd",
+      (select ${spikeId} as id, 'price-spike' as kind, s.mint, s.symbol, s.image_url as "imageUrl",
+        (s.bucket + ${window})::float8 as "createdAt", s.market_cap_usd as "marketCapUsd",
         ((s.close / s.open - 1) * 100)::float8 as "priceChangePct", s.close::float8 as "priceUsd",
-        s.volume::float8 as "volumeUsd", c.venue, c.creator
-       from spikes s join chain_tokens c on c.source = ${source} and c.mint = s.mint
-       where s.bucket + ${window} <= extract(epoch from now()) ${after(sql`s.bucket + ${window}`, spikeId)}
+        s.volume::float8 as "volumeUsd", s.venue, s.creator, s.name
+       from spikes s
+       where s.bucket + ${window} <= ${now}::bigint ${after(sql`s.bucket + ${window}`, spikeId)}
+         and s.open > 0 and s.volume >= ${spikeMinVolumeUsd}::float8
+         and s.close >= s.open * case when s.market_cap_usd >= ${env.PRICE_SPIKE_LARGE_CAP_USD}::float8
+           then ${1 + env.PRICE_SPIKE_LARGE_CAP_MIN_PCT / 100}::float8
+           else ${1 + env.PRICE_SPIKE_SMALL_CAP_MIN_PCT / 100}::float8 end
        order by 6 desc, 1 desc limit ${limit + 1})
       union all
       (select ${listingId}, 'new-listing', c.mint, c.symbol, c.image_url, c.launched_at::float8, ${cap},
-        null, c.price_usd, null, c.venue, c.creator
+        null, c.price_usd, null, c.venue, c.creator, c.name
        from chain_tokens c
        where c.source = ${source} ${scopedMint} ${enabled("new-listing")} ${after(sql`c.launched_at`, listingId)}
        order by 6 desc, 1 desc limit ${limit + 1})
@@ -145,7 +178,7 @@ export class PgSocialRepository {
     const [older] = types.includes("price-spike")
       ? await this.db.execute<{ latest: string | null }>(sql`
           select max(c.time)::text as latest from chain_candles_1m c
-          where c.source = ${source} ${scopedMint} and c.time < ${scanStart}::bigint`)
+          where c.source = ${source} ${scopedMint} ${excludeRecorded} and c.time < ${scanStart}::bigint`)
       : [];
     const olderEnd =
       older?.latest == null
@@ -259,7 +292,7 @@ export class PgSocialRepository {
       )
       select page.*, ${seconds} as "createdAt", ${wallet} as wallet, ${handle} as handle,
         case when coalesce(page.demo, u.demo) then 'demo' else 'indexed' end as source,
-        u.avatar_url as "avatarUrl", coalesce(u.verified, false) as verified, u.bio, token.symbol, token.image_url as "imageUrl",
+        u.avatar_url as "avatarUrl", coalesce(u.verified, false) as verified, u.bio, token.name, token.symbol, token.image_url as "imageUrl",
         th.position_id as "positionId",
         case when page.kind = 'multi-user' then (
           select coalesce(jsonb_agg(jsonb_build_object('wallet', m.wallet, 'handle', m.handle,
@@ -332,6 +365,7 @@ export class PgSocialRepository {
             ...base,
             discussionKey: row.discussionKey!,
             kind,
+            name: row.name,
             side: row.side,
             amountUsd: row.amountUsd,
             tokenAmount: row.tokenAmount,

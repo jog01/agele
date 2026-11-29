@@ -57,6 +57,7 @@ const FeedMember = z.object({
 const systemEvent = z.object({
   id: z.uuid(),
   mint: z.string(),
+  name: z.string(),
   symbol: z.string(),
   imageUrl: z.string().nullable(),
   createdAt: z.number().int().openapi({ description: "Unix seconds" }),
@@ -262,6 +263,7 @@ export const FeedItemSchema = z
     }),
     activity.extend({
       kind: z.literal("trade"),
+      name: z.string(),
       wallet: z.string(),
       side: z.enum(["buy", "sell"]),
       amountUsd: z.number(),

@@ -1,23 +1,29 @@
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { inArray } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
+import { and, eq, inArray } from "drizzle-orm";
+import { z } from "zod";
+import { env } from "../src/config/env";
 import { getDb } from "../src/db/client";
 import { chainCandles, chainEvents, chainTokens, chainTrades, users } from "../src/models";
 import { PgSocialRepository } from "../src/repositories/social.repository";
 import { type FeedItemDto, FeedSchema } from "../src/schemas/social";
+import { CandleSchema, TokenSchema } from "../src/schemas/token";
 import type { ChainEvent } from "../src/services/chain-ingest/events";
 import { IngestService } from "../src/services/chain-ingest/service";
 import { DemoChainSimulator, DemoSolUsdPrice, demoChainFacts } from "../src/services/chain-ingest/simulator";
+import { createMarketDataProvider } from "../src/services/market-data";
 import { decodeCursor } from "../src/services/social/cursor";
+import { TokenService } from "../src/services/token.service";
 import { socialDemoFixture, testApp } from "./helpers";
 
 const db = getDb();
 const fixture = socialDemoFixture();
 const start = Date.now() - 20 * 60 * 1000;
 const ingested: ChainEvent[] = [];
-const app = testApp();
+const market = createMarketDataProvider();
+const app = testApp({ market, tokens: new TokenService(market) });
 
-async function feed(query: string) {
-  const res = await app.request(`/v1/feed?${query}`);
+async function feed(query: string, client = app) {
+  const res = await client.request(`/v1/feed?${query}`);
   expect(res.status).toBe(200);
   return FeedSchema.parse(await res.json());
 }
@@ -68,6 +74,23 @@ afterAll(async () => {
 });
 
 describe("feed system rows", () => {
+  it("uses token detail metadata for increased, price-spike and new-listing rows", async () => {
+    for (const type of ["increased", "price-spike", "new-listing"] as const) {
+      const { items } = await feed(`types=${type}&limit=3`);
+      expect(items.length).toBeGreaterThan(0);
+      for (const item of items) {
+        const response = await app.request(`/v1/tokens/${item.mint}`);
+        expect(response.status).toBe(200);
+        const { mint, name, symbol, imageUrl } = TokenSchema.parse(await response.json());
+        expect(item).toMatchObject({ mint, name, symbol, imageUrl });
+        if (type === "increased") {
+          expect(imageUrl).not.toBeNull();
+          expect(imageUrl).not.toContain("dicebear");
+        }
+      }
+    }
+  });
+
   it("lists every demo launch as a new-listing row, newest first, across pages", async () => {
     const launches = ingested.filter((event) => event.kind === "TokenLaunched");
     const rows = (await all("types=new-listing")).filter((row) => launches.some((l) => l.mint === row.mint));
@@ -84,7 +107,9 @@ describe("feed system rows", () => {
   });
 
   it("derives price spikes from completed 15-minute candle windows", async () => {
-    const spikes = await all("types=price-spike", 3);
+    const spikes = (await all("types=price-spike", 3)).filter((row) =>
+      ingested.some((event) => event.mint === row.mint),
+    );
     expect(spikes.length).toBeGreaterThan(0);
     for (const spike of spikes) {
       if (spike.kind !== "price-spike") throw new Error("unexpected row");
@@ -93,6 +118,111 @@ describe("feed system rows", () => {
       expect(spike.windowSeconds).toBe(900);
       expect(spike.createdAt % 900).toBe(0);
       expect(spike.createdAt * 1000).toBeLessThanOrEqual(Date.now());
+    }
+  });
+
+  it.each(["indexed", "live"] as const)(
+    "emits a known recorded large-cap spike with %s trending",
+    async (provider) => {
+      const mint = "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn";
+      const end = Date.parse("2026-12-01T03:30:00Z");
+      const clock = spyOn(Date, "now").mockReturnValue(end - 1);
+      const originalProvider = env.MARKET_DATA_PROVIDER;
+      try {
+        env.MARKET_DATA_PROVIDER = provider;
+        const market = createMarketDataProvider();
+        const client = testApp({ market, tokens: new TokenService(market) });
+        const readSpikes = async () => (await feed(`types=price-spike&mint=${mint}`, client)).items;
+        expect((await readSpikes()).some((row) => row.createdAt === end / 1000)).toBe(false);
+        clock.mockReturnValue(end);
+        const [spike] = await readSpikes();
+        if (spike?.kind !== "price-spike") throw new Error("Missing recorded price spike");
+
+        const token = await client.request(`/v1/tokens/${mint}`);
+        expect(token.status).toBe(200);
+        const { name, symbol, imageUrl } = TokenSchema.parse(await token.json());
+        expect(imageUrl).not.toBeNull();
+        expect(imageUrl).not.toContain("dicebear");
+        expect(spike).toMatchObject({
+          mint,
+          name,
+          symbol,
+          imageUrl,
+          createdAt: end / 1000,
+          windowSeconds: 900,
+        });
+
+        const chart = await client.request(`/v1/tokens/${mint}/candles?interval=1m&limit=16`);
+        expect(chart.status).toBe(200);
+        const { candles } = z.object({ candles: z.array(CandleSchema) }).parse(await chart.json());
+        const window = candles.filter((bar) => bar.time >= end / 1000 - 900 && bar.time < end / 1000);
+        expect(window).toHaveLength(15);
+        const close = window.at(-1)!.close;
+        expect(spike.priceUsd).toBe(close);
+        expect(spike.priceChangePct).toBeCloseTo((close / window[0]!.open - 1) * 100, 8);
+        expect(spike.priceChangePct).toBeCloseTo(6.392359, 5);
+        expect(spike.volumeUsd).toBeCloseTo(
+          window.reduce((total, bar) => total + bar.volume, 0),
+          5,
+        );
+      } finally {
+        env.MARKET_DATA_PROVIDER = originalProvider;
+        clock.mockRestore();
+      }
+    },
+  );
+
+  it("applies both cap tiers to live candles using the window close", async () => {
+    const bucket = Math.floor(Date.now() / 900_000) * 900 - 900;
+    const cases = [
+      { mint: "large-cap-five-percent", supply: 95_238_096, close: 1.05 },
+      { mint: "small-cap-five-percent", supply: 95_238_095, close: 1.05 },
+      { mint: "small-cap-twenty-five-percent", supply: 1_000_000, close: 1.25 },
+    ];
+    const mints = cases.map(({ mint }) => mint);
+    try {
+      await db.insert(chainTokens).values(
+        cases.map<typeof chainTokens.$inferInsert>(({ mint, supply }) => ({
+          source: "solana",
+          mint,
+          venue: "pump.fun",
+          pool: mint,
+          creator: mint,
+          name: mint,
+          symbol: mint,
+          decimals: 0,
+          totalSupplyRaw: String(supply),
+          launchedAt: bucket,
+          priceUsd: 3,
+        })),
+      );
+      await db.insert(chainCandles).values(
+        cases.map<typeof chainCandles.$inferInsert>(({ mint, close }) => ({
+          source: "solana",
+          mint,
+          time: bucket,
+          open: 1,
+          close,
+          high: close,
+          low: 1,
+          volume: 1000,
+          firstTradeKey: "first",
+          lastTradeKey: "last",
+        })),
+      );
+      const live = new PgSocialRepository(db, undefined, { chainSource: "solana" });
+      for (const { mint, close } of cases) {
+        const { items } = await live.systemFeed({ limit: 1, mint, types: ["price-spike"] });
+        if (mint === "small-cap-five-percent") expect(items).toEqual([]);
+        else expect(items).toMatchObject([{ mint, priceUsd: close, createdAt: bucket + 900 }]);
+      }
+    } finally {
+      await db
+        .delete(chainCandles)
+        .where(and(eq(chainCandles.source, "solana"), inArray(chainCandles.mint, mints)));
+      await db
+        .delete(chainTokens)
+        .where(and(eq(chainTokens.source, "solana"), inArray(chainTokens.mint, mints)));
     }
   });
 
