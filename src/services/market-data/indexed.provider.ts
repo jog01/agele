@@ -301,6 +301,7 @@ export class IndexedMarketDataProvider implements MarketDataProvider {
   async getRecentTrades(mint: string, limit: number) {
     const recorded = await this.options.recorded?.getRecentTrades(mint, limit);
     if (recorded?.length) return recorded;
+    if (this.options.source === "demo" && mint === SOL_MINT && recorded) return recorded;
     const token = await this.indexedToken(mint);
     if (!hasIndexedMarketData(token)) return this.options.upstream.getRecentTrades(mint, limit);
     const rows = await this.db

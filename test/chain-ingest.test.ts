@@ -121,6 +121,24 @@ afterAll(async () => {
 });
 
 describe("chain ingestion and indexed market data", () => {
+  it("returns an empty demo SOL trade page when the recorded provider has no trades", async () => {
+    class EmptyTradesProvider extends MockMarketDataProvider {
+      override async getRecentTrades() {
+        return [];
+      }
+    }
+    const indexed = new IndexedMarketDataProvider(db, {
+      source: "demo",
+      recorded: new EmptyTradesProvider(),
+      upstream: new LiveMarketDataProvider({}),
+      solUsd: new DemoSolUsdPrice(),
+    });
+    const app = testApp({ market: indexed, tokens: new TokenService(indexed) });
+    const result = await app.request(`/v1/tokens/${SOL}/trades`);
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ trades: [] });
+  });
+
   it("serves fixture stats and recent trades for native SOL without Birdeye", async () => {
     const indexed = createMarketDataProvider();
     const app = testApp({ market: indexed, tokens: new TokenService(indexed) });
