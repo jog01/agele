@@ -750,6 +750,7 @@ describe("chain ingestion and indexed market data", () => {
       mint: token.mint,
       scope: "all",
       totalHolders: 0,
+      trackedHolders: 0,
       top10Pct: 0,
       holders: [],
       updatedAt: time,
