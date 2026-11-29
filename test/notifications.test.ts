@@ -16,6 +16,7 @@ import {
 import { PgTradeRepository } from "../src/repositories/trade.repository";
 import { NotificationPageSchema } from "../src/schemas/notification";
 import { CommentSchema } from "../src/schemas/social";
+import { demoAssetUrl } from "../src/services/demo-assets";
 import { USDC_MINT } from "../src/services/helius-parser";
 import { LeaderboardService } from "../src/services/leaderboard.service";
 import { MockMarketDataProvider } from "../src/services/market-data/mock.provider";
@@ -81,6 +82,7 @@ describe("demo notification inbox", () => {
       target: { mint: SOL, symbol: "SOL", imageUrl: expect.stringMatching(/^https:\/\//) },
     });
     expect(page.items[0]?.actors).toHaveLength(3);
+    expect(JSON.stringify(page)).not.toContain('"imageUrl":"https://api.dicebear.com/');
     expect(page.items[1]).toMatchObject({ kind: "thesis_comment", readAt: null });
     const item = page.items[0]!;
     if (item.kind !== "thesis_like") throw new Error("Expected a thesis notification");
@@ -91,6 +93,12 @@ describe("demo notification inbox", () => {
     );
     expect(next.items.map(({ kind }) => kind)).toEqual(["follow", "trader_trade", "leaderboard"]);
     expect(next.items[0]).toMatchObject({ kind: "follow", actorCount: 3, readAt: expect.any(Number) });
+    const actors = [...page.items, ...next.items].flatMap((notification) => notification.actors);
+    expect(actors.length).toBeGreaterThan(0);
+    for (const { handle, avatarUrl } of actors) {
+      expect(handle).toBeTruthy();
+      expect(avatarUrl).toBe(demoAssetUrl(`/demo/avatars/${handle}.webp`));
+    }
     expect(next.nextCursor).toBeNull();
     expect((await app.request(`${inbox}?cursor=bad`, { headers })).status).toBe(400);
     expect((await app.request(inbox, { headers: { authorization: "Bearer invalid" } })).status).toBe(401);

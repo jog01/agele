@@ -4,6 +4,7 @@ import type { Trade } from "../src/models";
 import { InMemoryFollowRepository } from "../src/repositories/follow.repository";
 import type { PositionLeaderboardRepository } from "../src/repositories/position-leaderboard.repository";
 import { PositionsLeaderboardSchema } from "../src/schemas/social";
+import { demoAssetUrl } from "../src/services/demo-assets";
 import {
   PositionLeaderboardService,
   type PositionsLeaderboardFilter,
@@ -52,7 +53,7 @@ describe("GET /v1/leaderboard/positions on the seeded demo store", () => {
       expect(entry.source).toBe("demo");
       expect(entry).not.toHaveProperty("isFollowing");
       expect(entry.trader.handle).toBeString();
-      expect(entry.trader.avatarUrl).toStartWith("https://");
+      expect(entry.trader.avatarUrl).toBe(demoAssetUrl(`/demo/avatars/${entry.trader.handle}.webp`));
       expect(entry.token.symbol).toBeString();
       expect(entry.token.imageUrl).toStartWith("https://");
       expect(entry.avgEntryMarketCapUsd).toBeGreaterThan(0);

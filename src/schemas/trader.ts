@@ -8,6 +8,7 @@ export const TraderParam = z.object({ wallet: z.string().min(32).max(44) });
 const stats = LeaderboardEntrySchema.omit({
   wallet: true,
   handle: true,
+  avatarUrl: true,
   verified: true,
   isFollowing: true,
   rank: true,

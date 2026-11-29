@@ -5,8 +5,11 @@ import type { EventPublisher } from "../../events/bus";
 import { logger } from "../../lib/logger";
 import { chainCandles, chainEvents, chainTokens, chainTrades } from "../../models/chain";
 import type { PriceTick, PulseEvent, TradeDto } from "../../schemas/token";
+import { demoAssetUrl } from "../demo-assets";
 import { SOL_MINT } from "../helius-parser";
 import type { ChainFacts, SolUsdPrice } from "./chain-facts";
+import { demoMetadataUri, recordedLaunch } from "./demo-metadata";
+import { clearDemoMarkets } from "./demo-state";
 import type { ChainEvent, ChainEventSink, EventRef } from "./events";
 import { marketCap, readPulseToken, type TokenRow, uiAmount } from "./market-read";
 import { resolveMetadata } from "./metadata";
@@ -94,10 +97,20 @@ export class IngestService implements ChainEventSink {
   }
 
   private async recordLaunch(tx: Tx, event: Extract<ChainEvent, { kind: "TokenLaunched" }>, time: number) {
-    const [existing] = await tx.select({ mint: chainTokens.mint }).from(chainTokens).where(tokenKey(event));
-    if (existing) return false;
+    const fixture = event.source === "demo" ? recordedLaunch(event.mint) : undefined;
+    const recorded = fixture && event.metadataUri === demoMetadataUri(fixture) ? fixture : undefined;
+    const [existing] = await tx
+      .select({ launchedAt: chainTokens.launchedAt })
+      .from(chainTokens)
+      .where(tokenKey(event));
+    if (existing) {
+      if (!recorded || existing.launchedAt >= time) return false;
+      await clearDemoMarkets(tx, [event.mint]);
+    }
     const [metadata, totalSupplyRaw] = await Promise.all([
-      resolveMetadata(event.metadataUri),
+      recorded
+        ? { ...recorded, imageUrl: demoAssetUrl(recorded.imageUrl) }
+        : resolveMetadata(event.metadataUri),
       this.facts.tokenSupply(event.mint),
     ]);
     const [row] = await tx

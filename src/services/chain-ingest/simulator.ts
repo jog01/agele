@@ -5,7 +5,7 @@ import type { IntervalValue } from "../../schemas/token";
 import { SOL_MINT } from "../helius-parser";
 import { demoCandles, demoPrice } from "../market-data/demo-replay";
 import type { ChainFacts, SolUsdPrice } from "./chain-facts";
-import { DemoTokenLabels, demoMetadataUri, demoTokenImage } from "./demo-metadata";
+import { demoLaunches, demoMetadataUri } from "./demo-metadata";
 import { DEMO_ACTIVE_MARKETS, type DemoState } from "./demo-state";
 import type { ChainEvent, ChainEventSink, ChainEventSource, Market } from "./events";
 
@@ -18,30 +18,7 @@ const GRADUATION = 85n * LAMPORTS;
 const SUPPLY = 1_000_000_000n * TOKEN_UNIT;
 const pumpProgram = "6EF8rrecthR5Dkzonxso9wC4DT6xKz3zZR3TS2RgC7g";
 const swapProgram = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA";
-const prefixes = [
-  "Pocket",
-  "Solar",
-  "Turbo",
-  "Midnight",
-  "Jelly",
-  "Disco",
-  "Peach",
-  "Cloud",
-  "Cosmic",
-  "Lucky",
-];
-const mascots = [
-  "Capybara",
-  "Otter",
-  "Raccoon",
-  "Gecko",
-  "Pigeon",
-  "Mochi",
-  "Panda",
-  "Shiba",
-  "Frog",
-  "Duck",
-];
+const launchInterval = 600;
 const base58 = getBase58Decoder();
 
 export class Curve {
@@ -130,14 +107,15 @@ class Simulation {
   private readonly random: () => number;
   private readonly traders: readonly string[];
   private readonly tokens: DemoToken[] = [];
-  private labels = new DemoTokenLabels();
+  private launchIndex: number;
   private lastTime = -1;
   private tx = 0;
   private launches = 0;
   private live = false;
 
-  constructor(seed: number, traders?: readonly string[]) {
+  constructor(seed: number, firstLaunch: number, traders?: readonly string[]) {
     this.random = mulberry32(seed);
+    this.launchIndex = firstLaunch;
     this.traders = traders?.length ? traders : Array.from({ length: 48 }, () => this.address());
   }
 
@@ -152,8 +130,7 @@ class Simulation {
     this.live = true;
   }
 
-  restore({ labels, markets, tip }: DemoState) {
-    this.labels = new DemoTokenLabels(labels);
+  restore({ markets, tip }: DemoState) {
     this.lastTime = tip.time;
     this.tx = tip.nextTransactionIndex;
     for (const { mint, pool, migrated, trades } of markets) {
@@ -187,6 +164,8 @@ class Simulation {
       });
     }
     this.launches = markets.length;
+    const lastLaunch = demoLaunches().findIndex(({ mint }) => mint === markets.at(-1)?.mint);
+    if (lastLaunch >= 0) this.launchIndex = lastLaunch + 1;
   }
 
   private pick<T>(items: readonly T[]) {
@@ -210,24 +189,20 @@ class Simulation {
   }
 
   launch(time: number, hot = false): ChainEvent {
-    const mint = this.address();
+    const fixture = demoLaunches();
+    const launch = fixture[this.launchIndex++ % fixture.length]!;
+    const { mint } = launch;
     const market: Market = { address: this.address(), venue: "pump.fun", programId: pumpProgram };
     const heat = this.launches++ % 4 === 0 || hot ? 0.97 : 0.15 + this.random() * 0.53;
     this.tokens.push({ mint, market, curve: new Curve(), balances: new Map(), heat, cooldownUntil: 0 });
     if (this.tokens.length > DEMO_ACTIVE_MARKETS) this.tokens.shift();
-    const prefix = this.pick(prefixes);
-    const mascot = this.pick(mascots);
-    const label = this.labels.claim(mint, {
-      name: `${prefix} ${mascot}`,
-      symbol: `${prefix.slice(0, 2)}${mascot.slice(0, 4)}`.toUpperCase(),
-    });
     return {
       ...this.ref(mint, time),
       kind: "TokenLaunched",
       market,
-      creator: this.pick(this.traders),
-      decimals: DECIMALS,
-      metadataUri: demoMetadataUri(label, demoTokenImage(mint)),
+      creator: launch.creator ?? this.pick(this.traders),
+      decimals: launch.decimals,
+      metadataUri: demoMetadataUri(launch),
     };
   }
 
@@ -288,10 +263,6 @@ class Simulation {
     }
     return events;
   }
-
-  launchDelay() {
-    return 5 + Math.floor(this.random() * 8);
-  }
 }
 
 export class DemoChainSimulator implements ChainEventSource {
@@ -302,14 +273,18 @@ export class DemoChainSimulator implements ChainEventSource {
     const now = () => Math.floor((this.options.now ?? Date.now)() / 1000);
     const start = now();
     const origin = Math.floor(start / 300) * 300;
-    const sim = new Simulation(this.options.seed ?? hash(`demo:${origin}`), this.options.traders);
+    const originHistory = origin - (this.options.historyHours ?? 3) * 3600;
+    const sim = new Simulation(
+      this.options.seed ?? hash(`demo:${origin}`),
+      Math.floor(originHistory / launchInterval) + (this.options.seed ?? 0),
+      this.options.traders,
+    );
     const state = await this.options.loadState?.();
     if (state) sim.restore(state);
-    const originHistory = origin - (this.options.historyHours ?? 3) * 3600;
     let pending: ChainEvent[] = [];
     let momentumMint: string | undefined;
     for (let time = originHistory; !state && time < origin && !signal.aborted; time += 12) {
-      if ((time - originHistory) % 432 === 0) pending.push(sim.launch(time));
+      if ((time - originHistory) % launchInterval === 0) pending.push(sim.launch(time));
       if (time === origin - 144) {
         const launch = sim.launch(time, true);
         pending.push(launch);
@@ -333,7 +308,7 @@ export class DemoChainSimulator implements ChainEventSource {
       const events: ChainEvent[] = [];
       if (time >= nextLaunch) {
         events.push(sim.launch(time));
-        nextLaunch = time + sim.launchDelay();
+        nextLaunch = time + launchInterval;
       }
       events.push(...sim.trade(time), ...sim.trade(time));
       if (events.length) await sink.ingest(events);

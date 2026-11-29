@@ -9,6 +9,7 @@ export const LeaderboardEntrySchema = z
     rank: z.number().int(),
     wallet: z.string(),
     handle: z.string(),
+    avatarUrl: z.string().nullable(),
     ...traderVerification,
     pnlUsd: z.number(),
     pnlPct: z.number(),

@@ -32,7 +32,7 @@ The generated [OpenAPI contract](../openapi.json) defines the full REST schemas.
 | `GET /v1/traders/{wallet}/positions/{mint}/transactions` | `{positionId, total, totalInvestedUsd, nextPage, transactions}`; each transaction extends `UserTrade` with nullable `marketCapUsd`. |
 | `GET /v1/traders/{wallet}/followers`; `GET /v1/traders/{wallet}/following` | `{users, nextCursor}`. |
 | `GET /v1/traders/{wallet}/portfolio/history` | `{points: [{time, valueUsd}], changeUsd?, changePct?}`. |
-| `GET /v1/leaderboard`; `GET /v1/leaderboard/positions` | `{window, entries}` for traders; additionally `nextCursor` for closed positions. |
+| `GET /v1/leaderboard`; `GET /v1/leaderboard/positions` | `{window, entries}` with nullable `entries[].avatarUrl` for traders; closed positions include `nextCursor` and `entries[].trader.avatarUrl`. |
 
 ## Trader verification badge
 

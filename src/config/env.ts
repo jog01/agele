@@ -19,6 +19,13 @@ const EnvSchema = z
 
     DATABASE_URL: z.url().default("postgres://fomo:fomo@localhost:5432/fomo"),
     REDIS_URL: z.string().default("redis://localhost:6379"),
+    DEMO_ASSET_ORIGIN: z
+      .url()
+      .refine((value) => {
+        const url = new URL(value);
+        return ["https:", "http:"].includes(url.protocol) && url.href === `${url.origin}/`;
+      }, "Expected a public API origin without a path or credentials")
+      .optional(),
 
     PRIVY_APP_ID: z.string().optional(),
     PRIVY_APP_SECRET: z.string().optional(),
@@ -87,7 +94,17 @@ const EnvSchema = z
     ...v,
     CHAIN_SOURCE:
       v.YELLOWSTONE_GRPC_URL && v.YELLOWSTONE_GRPC_TOKEN ? ("solana" as const) : ("demo" as const),
-  }));
+  }))
+  .refine(
+    (v) =>
+      v.NODE_ENV !== "production" ||
+      (v.DEMO_ASSET_ORIGIN ? new URL(v.DEMO_ASSET_ORIGIN).protocol === "https:" : v.CHAIN_SOURCE !== "demo"),
+    {
+      message:
+        "Set DEMO_ASSET_ORIGIN to the public HTTPS API origin (required for the production demo chain)",
+      path: ["DEMO_ASSET_ORIGIN"],
+    },
+  );
 
 export type Env = z.infer<typeof EnvSchema>;
 

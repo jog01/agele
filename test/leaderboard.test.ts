@@ -21,6 +21,7 @@ function setup() {
         id,
         wallet: `${id}-wallet-address`,
         handle: id === "alice" ? "Alice" : null,
+        avatarUrl: null,
         verified: id === "alice",
       })),
   };

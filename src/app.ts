@@ -1,5 +1,5 @@
 import { httpInstrumentationMiddleware } from "@hono/otel";
-import { OpenAPIHono } from "@hono/zod-openapi";
+import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { Scalar } from "@scalar/hono-api-reference";
 import { cors } from "hono/cors";
 import { requestId } from "hono/request-id";
@@ -14,7 +14,30 @@ import { errorHandler, notFoundHandler } from "./middlewares/error-handler";
 import { requestLogger } from "./middlewares/request-logger";
 import { NotificationUpdateSchema } from "./schemas/notification";
 import { PriceTickSchema, PulseEventSchema, TradeSchema } from "./schemas/token";
+import { recordedLaunch } from "./services/chain-ingest/demo-metadata";
+import { demoTraderAvatars } from "./services/demo-assets";
 import type { AppEnv } from "./types";
+
+const demoAssets = [
+  {
+    prefix: "/demo/logos/",
+    directory: "./services/chain-ingest/demo-logos/",
+    tag: "tokens",
+    description: "Bundled demo token logo",
+    example: "mint.webp",
+    notFound: "Unknown demo logo",
+    includes: (id: string) => !!recordedLaunch(id),
+  },
+  {
+    prefix: "/demo/avatars/",
+    directory: "./services/demo-avatars/",
+    tag: "traders",
+    description: "Bundled demo trader avatar",
+    example: "northstar.webp",
+    notFound: "Unknown demo avatar",
+    includes: (id: string) => Object.hasOwn(demoTraderAvatars, id),
+  },
+] as const;
 
 export function createApp(container: Container) {
   const app = new OpenAPIHono<AppEnv>({
@@ -30,13 +53,46 @@ export function createApp(container: Container) {
 
   app.use(httpInstrumentationMiddleware({ serviceName: env.OTEL_SERVICE_NAME }));
   app.use(requestId());
-  app.use(secureHeaders());
+  const pageHeaders = secureHeaders();
+  const assetHeaders = secureHeaders({ crossOriginResourcePolicy: "cross-origin" });
+  app.use((c, next) =>
+    (demoAssets.some(({ prefix }) => c.req.path.startsWith(prefix)) ? assetHeaders : pageHeaders)(c, next),
+  );
   app.use(cors({ origin: env.CORS_ORIGINS, credentials: true, exposeHeaders: ["X-Data-Source"] }));
   app.use(requestLogger);
   app.use(withContainer(container));
 
   app.route("/", healthController);
   app.route("/v1", v1);
+  for (const asset of demoAssets) {
+    app.openapi(
+      createRoute({
+        method: "get",
+        path: `${asset.prefix}{file}`,
+        tags: [asset.tag],
+        request: { params: z.object({ file: z.string().openapi({ example: asset.example }) }) },
+        responses: {
+          200: {
+            description: asset.description,
+            content: {
+              "image/webp": { schema: z.string().openapi({ format: "binary" }) },
+            },
+          },
+          404: { description: asset.notFound },
+        },
+      }),
+      (c) => {
+        const filename = c.req.param("file");
+        if (!filename.endsWith(".webp") || !asset.includes(filename.slice(0, -5))) return c.notFound();
+        return new Response(Bun.file(new URL(asset.directory + filename, import.meta.url)), {
+          headers: {
+            "Content-Type": "image/webp",
+            "Cache-Control": "public, max-age=3600",
+          },
+        });
+      },
+    );
+  }
   app.openAPIRegistry.register("PriceTick", PriceTickSchema);
   app.openAPIRegistry.register("PulseEvent", PulseEventSchema);
   app.openAPIRegistry.register("Trade", TradeSchema);

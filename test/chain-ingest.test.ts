@@ -8,16 +8,20 @@ import { chainCandles, chainEvents, chainTokens, chainTrades } from "../src/mode
 import { FeedSchema } from "../src/schemas/social";
 import { CandleSchema, PulseEventSchema, PulseSchema, TokenSchema, TradeSchema } from "../src/schemas/token";
 import { TraderPositionSchema, TraderProfileSchema } from "../src/schemas/trader";
-import { demoMetadataUri, demoTokenImage } from "../src/services/chain-ingest/demo-metadata";
-import { readDemoState } from "../src/services/chain-ingest/demo-state";
+import { demoLaunches, demoMetadataUri } from "../src/services/chain-ingest/demo-metadata";
+import {
+  clearDemoMarkets,
+  prepareDemoLaunches,
+  readDemoState,
+} from "../src/services/chain-ingest/demo-state";
 import type { ChainEvent, EventRef } from "../src/services/chain-ingest/events";
-import { resolveMetadata } from "../src/services/chain-ingest/metadata";
 import { IngestService } from "../src/services/chain-ingest/service";
 import { DemoSolUsdPrice } from "../src/services/chain-ingest/simulator";
 import { createMarketDataProvider } from "../src/services/market-data";
 import { IndexedMarketDataProvider } from "../src/services/market-data/indexed.provider";
 import { LiveMarketDataProvider } from "../src/services/market-data/live.provider";
 import { MockMarketDataProvider } from "../src/services/market-data/mock.provider";
+import { createPositionQuote } from "../src/services/market-data/position-quotes";
 import { TokenService } from "../src/services/token.service";
 import { SOL, socialDemoFixture, testApp } from "./helpers";
 
@@ -121,6 +125,25 @@ afterAll(async () => {
 });
 
 describe("chain ingestion and indexed market data", () => {
+  it("quotes a simulator mint from live markets for non-seeded positions only", async () => {
+    const { sink } = setup();
+    const fixture = demoLaunches().at(-1)!;
+    mints.push(fixture.mint);
+    const demo = { ...launch(fixture.mint), metadataUri: demoMetadataUri(fixture) };
+    const live = launch(fixture.mint, "solana");
+    await sink.ingest([demo, trade(demo, 1)]);
+    await sink.ingest([live, trade(live, 1, 7000, 3_000_000_000)]);
+    const demoMarket = new IndexedMarketDataProvider(db, {
+      source: "demo",
+      upstream: new MockMarketDataProvider(),
+      solUsd,
+      now: () => (time + 100) * 1000,
+    });
+    const quote = createPositionQuote({ getToken: async () => null }, demoMarket);
+    expect((await quote(fixture.mint, true))?.priceUsd).toBe(100);
+    expect((await quote(fixture.mint, false))?.priceUsd).toBe(300);
+  });
+
   it("lists persisted seeded owners rather than generated wallets for recorded SOL", async () => {
     const fixture = socialDemoFixture();
     await fixture.setUp();
@@ -221,7 +244,7 @@ describe("chain ingestion and indexed market data", () => {
     expect(await snapshot("demo")).toEqual([fills, candles, tokens]);
   });
 
-  it("repairs duplicate simulator metadata without renaming the first mint or touching live rows", async () => {
+  it("retires legacy DiceBear demo markets without touching live rows", async () => {
     const { sink } = setup();
     const label = { name: `Cloud Duck ${prefix}`, symbol: "CLOUDDUCKTEST" };
     const first = newMint();
@@ -231,7 +254,12 @@ describe("chain ingestion and indexed market data", () => {
       ...launch(mint, source),
       slot: 1 + offset,
       blockTime: time + offset,
-      metadataUri: demoMetadataUri(label, demoTokenImage(mint)),
+      metadataUri: `data:application/json,${encodeURIComponent(
+        JSON.stringify({
+          ...label,
+          image: `https://api.dicebear.com/9.x/bottts-neutral/png?seed=${mint}`,
+        }),
+      )}`,
     });
     await sink.ingest([token(first, 0, "demo"), token(second, 1, "demo"), token(live, 2, "solana")]);
     const rows = () =>
@@ -241,19 +269,80 @@ describe("chain ingestion and indexed market data", () => {
         .where(inArray(chainTokens.mint, [first, second, live]))
         .orderBy(asc(chainTokens.launchedAt));
 
-    const state = await readDemoState(db);
+    const before = await rows();
+    expect(before).toHaveLength(3);
+    await readDemoState(db);
     const repaired = await rows();
-    const [original, renamed, unchangedLive] = repaired;
-    expect(original).toMatchObject({ mint: first, ...label });
-    expect(unchangedLive).toMatchObject({ mint: live, ...label });
-    const tag = second.slice(0, 5).toUpperCase();
-    const changed = { name: `${label.name} · ${tag}`, symbol: `${label.symbol}-${tag}` };
-    expect(renamed).toMatchObject({ mint: second, ...changed, imageUrl: demoTokenImage(second) });
-    expect(await resolveMetadata(renamed?.metadataUri ?? undefined)).toMatchObject(changed);
-    expect(state?.labels).toContainEqual(label);
-    expect(state?.labels).toContainEqual(changed);
+    expect(repaired).toEqual(before.filter((row) => row.source === "solana"));
     await readDemoState(db);
     expect(await rows()).toEqual(repaired);
+  });
+
+  it("restarts the simulated market when a recorded mint comes around again", async () => {
+    const { sink } = setup();
+    const fixture = demoLaunches()[0]!;
+    const { mint } = fixture;
+    mints.push(mint);
+    const initial = { ...launch(mint), blockTime: time, metadataUri: demoMetadataUri(fixture) };
+    await sink.ingest([initial, trade(initial, 1)]);
+    await sink.ingest([launch(mint, "solana")]);
+    const replay = { ...initial, blockTime: time + 120_000, signature: `${initial.signature}-loop` };
+    await sink.ingest([replay]);
+    const rows = await db.select().from(chainTokens).where(eq(chainTokens.mint, mint));
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.source === "demo")).toMatchObject({
+      launchedAt: replay.blockTime,
+      lastTradeKey: null,
+      name: fixture.name,
+    });
+    expect(rows.find((row) => row.source === "solana")).toMatchObject({
+      launchedAt: time,
+      name: "Pocket Otter",
+    });
+    expect(await db.select().from(chainTrades).where(eq(chainTrades.mint, mint))).toEqual([]);
+    expect(await db.select().from(chainCandles).where(eq(chainCandles.mint, mint))).toEqual([]);
+  });
+
+  it("clears demo markets from a mint list larger than the PostgreSQL parameter limit", async () => {
+    const { sink } = setup();
+    const mint = newMint();
+    await sink.ingest([launch(mint)]);
+    const historicalMints = Array.from({ length: 65535 }, (_, index) => `${prefix}-large-${index}`);
+    await db.transaction((tx) => clearDemoMarkets(tx, [...historicalMints, mint]));
+    expect(
+      await db.$count(chainTokens, and(eq(chainTokens.source, "demo"), eq(chainTokens.mint, mint))),
+    ).toBe(0);
+  });
+
+  it("retires launches dropped from the logo fixture without deleting live markets", async () => {
+    const { sink } = setup();
+    const mint = newMint();
+    const logoPath = `/demo/logos/${mint}.webp`;
+    const demo = {
+      ...launch(mint),
+      metadataUri: `data:application/json,${encodeURIComponent(
+        JSON.stringify({
+          name: "Former Launch",
+          symbol: "FORMER",
+          image: `https://old-api.example.com${logoPath}`,
+        }),
+      )}`,
+    };
+    const live = launch(mint, "solana");
+    await sink.ingest([demo, trade(demo, 1)]);
+    await sink.ingest([live, trade(live, 1)]);
+    const request = await testApp().request(logoPath);
+    expect(request.status).toBe(404);
+    await prepareDemoLaunches(db);
+    expect(await db.select().from(chainTokens).where(eq(chainTokens.mint, mint))).toMatchObject([
+      { source: "solana", imageUrl: "https://example.org/otter.png" },
+    ]);
+    expect(await db.select().from(chainTrades).where(eq(chainTrades.mint, mint))).toMatchObject([
+      { source: "solana" },
+    ]);
+    expect(await db.select().from(chainCandles).where(eq(chainCandles.mint, mint))).toMatchObject([
+      { source: "solana" },
+    ]);
   });
 
   it("stores stages, exact and prefix search, 24h statistics, net holders, and own OHLCV without double counting", async () => {

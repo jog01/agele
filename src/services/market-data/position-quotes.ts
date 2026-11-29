@@ -20,8 +20,6 @@ export function createPositionQuote(
 ): PositionQuote {
   return async (mint, seeded) => {
     if (seeded) return demo.getToken(mint);
-    const simulated = await demo.getIndexedToken(mint);
-    if (simulated) return simulated;
     const indexed = await demo.getIndexedSolanaQuote(mint);
     if (!indexed) return live.getToken(mint);
     if (indexed.fresh) return indexed.token;

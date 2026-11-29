@@ -17,6 +17,7 @@ import {
 } from "../models";
 import { insertNotifications } from "../repositories/notification.repository";
 import { type IndexedTrade, PgTradeRepository } from "../repositories/trade.repository";
+import { demoAssetUrl, demoTraderAvatarPath } from "../services/demo-assets";
 import { SOL_MINT } from "../services/helius-parser";
 import { demoMarketCap, demoPrice, demoTradeSize } from "../services/market-data/demo-replay";
 import { MockMarketDataProvider } from "../services/market-data/mock.provider";
@@ -334,7 +335,7 @@ export async function seedSocialDemo(db: Db, now = Date.now()) {
     handle,
     displayName,
     bio,
-    avatarUrl: `https://api.dicebear.com/9.x/notionists/png?seed=${handle}`,
+    avatarUrl: demoAssetUrl(demoTraderAvatarPath(handle)),
     demo: true,
     verified: index % 4 === 0,
     createdAt: new Date((Math.floor(now / 1000) - 35 * day) * 1000),
@@ -344,8 +345,15 @@ export async function seedSocialDemo(db: Db, now = Date.now()) {
     .values(profiles)
     .onConflictDoUpdate({
       target: users.id,
-      set: { verified: sql`excluded.verified`, updatedAt: sql`${users.updatedAt}` },
-      setWhere: and(eq(users.demo, true), sql`${users.verified} is distinct from excluded.verified`),
+      set: {
+        avatarUrl: sql`excluded.avatar_url`,
+        verified: sql`excluded.verified`,
+        updatedAt: sql`${users.updatedAt}`,
+      },
+      setWhere: and(
+        eq(users.demo, true),
+        sql`(${users.avatarUrl}, ${users.verified}) is distinct from (excluded.avatar_url, excluded.verified)`,
+      ),
     });
   const [first] = await db
     .select({ createdAt: users.createdAt })

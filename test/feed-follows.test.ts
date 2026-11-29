@@ -28,6 +28,7 @@ import {
   FeedSchema,
   type LeaderboardEntryDto,
 } from "../src/schemas/social";
+import { demoAssetUrl } from "../src/services/demo-assets";
 import { MockMarketDataProvider } from "../src/services/market-data/mock.provider";
 import { encodeCursor } from "../src/services/social/cursor";
 import { TokenService } from "../src/services/token.service";
@@ -41,7 +42,7 @@ const fixture = socialDemoFixture();
 beforeAll(fixture.setUp);
 afterAll(fixture.tearDown);
 
-it("serves the same verified trader badge across search, profile, holders, rankings and feed", async () => {
+it("serves the same seeded trader avatar and verified badge across search, profile, holders, rankings and feed", async () => {
   const app = testApp();
   const db = getDb();
   const [seed] = await db.select().from(users).where(eq(users.handle, "northstar"));
@@ -52,7 +53,11 @@ it("serves the same verified trader badge across search, profile, holders, ranki
   try {
     const handle = seed!.handle!;
     const wallet = seed!.walletAddress!;
-    const badge = expect.objectContaining({ handle, verified: true });
+    const badge = expect.objectContaining({
+      handle,
+      verified: true,
+      avatarUrl: demoAssetUrl(`/demo/avatars/${handle}.webp`),
+    });
     const calls = [
       [`/v1/search?q=${handle}`, { traders: expect.arrayContaining([badge]) }],
       [`/v1/traders/${wallet}`, badge],
@@ -80,7 +85,9 @@ it("serves the same verified trader badge across search, profile, holders, ranki
     for (const [path, expected] of calls) {
       const response = await app.request(path);
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual(expect.objectContaining(expected));
+      const body = await response.json();
+      expect(JSON.stringify(body)).not.toContain('"avatarUrl":"https://api.dicebear.com/');
+      expect(body).toEqual(expect.objectContaining(expected));
     }
   } finally {
     await db.delete(users).where(eq(users.id, unverified!.id));

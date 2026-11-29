@@ -117,6 +117,7 @@ describe("indexed leaderboard wiring", () => {
             rank: 1,
             wallet: address,
             handle: address.slice(0, 8),
+            avatarUrl: null,
             verified: false,
             pnlUsd: 0,
             pnlPct: 0,

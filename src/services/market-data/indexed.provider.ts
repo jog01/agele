@@ -105,11 +105,6 @@ export class IndexedMarketDataProvider implements MarketDataProvider {
     return tokenDto(row, await tokenStats(this.db, row, this.seconds()));
   }
 
-  async getIndexedToken(mint: string) {
-    const row = await this.indexedToken(mint);
-    return hasIndexedMarketData(row) ? tokenDto(row, await tokenStats(this.db, row, this.seconds())) : null;
-  }
-
   async getIndexedSolanaQuote(mint: string) {
     const row = await this.indexedToken(mint, "solana");
     if (!row || !Number.isFinite(row.priceUsd) || row.priceUsd <= 0) return null;
