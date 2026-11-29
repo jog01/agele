@@ -84,9 +84,10 @@ Demo and live use the same response schemas. See [OpenAPI](../openapi.json) for 
 
 | Endpoint | Response and demo behavior |
 | --- | --- |
+| `GET /v1/tokens/trending` | `{tokens: Token[]}`; indexed demo discovery ranks recorded and simulator-launched tokens together by 24-hour volume. |
 | `GET /v1/tokens/{mint}` | `Token` includes identity, `priceUsd`, `marketCapUsd`, `liquidityUsd`, `volume24hUsd`, and `holders`. Recorded metrics include native SOL. |
 | `GET /v1/tokens/search`; `GET /v1/search` | `{tokens: Token[]}`; combined search adds `traders` and `tokensUnavailable`. Recorded results use the same quote as token detail. |
-| `GET /v1/tokens/{mint}/candles` | `{candles: [{time, open, high, low, close, volume}]}`. OHLCV is on the current timeline; `time` is the bucket start in Unix seconds. |
+| `GET /v1/tokens/{mint}/candles` | `{candles: [{time, open, high, low, close, volume}]}`. `time` is the bucket start in Unix seconds. Simulator snapshots carry the previous price forward at zero volume over empty buckets between trades; a new market has no history before its first fill. |
 | `GET /v1/tokens/{mint}/trades`; `GET /v1/feed` | `{trades: Trade[]}`; the feed returns `{items: FeedItem[], nextCursor}`. Demo trades use replay prices at execution time. |
 | `GET /v1/traders/{wallet}`; `GET /v1/traders/{wallet}/positions/{mint}` | `TraderProfile` includes current open positions; `TraderPosition` includes fills and PnL. Fills keep their execution prices. |
 | `GET /v1/traders/{wallet}/portfolio/history` | `{points: [{time, valueUsd}], changeUsd?, changePct?}`; the latest demo point reflects current holdings at current replay prices. |

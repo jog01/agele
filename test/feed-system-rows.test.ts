@@ -7,7 +7,7 @@ import { seedSocialDemo } from "../src/db/seed-social";
 import { chainCandles, chainEvents, chainTokens, chainTrades, users } from "../src/models";
 import { PgSocialRepository } from "../src/repositories/social.repository";
 import { type FeedItemDto, FeedSchema } from "../src/schemas/social";
-import { CandleSchema, TokenSchema } from "../src/schemas/token";
+import { type CandleDto, CandleSchema, TokenSchema } from "../src/schemas/token";
 import { TokenHolderListSchema } from "../src/schemas/token-activity";
 import { recordedLaunch } from "../src/services/chain-ingest/demo-metadata";
 import type { ChainEvent } from "../src/services/chain-ingest/events";
@@ -15,6 +15,8 @@ import { IngestService } from "../src/services/chain-ingest/service";
 import { DemoChainSimulator, DemoSolUsdPrice, demoChainFacts } from "../src/services/chain-ingest/simulator";
 import { demoAssetUrl, demoTraderAvatarPath, demoTraderAvatars } from "../src/services/demo-assets";
 import { createMarketDataProvider } from "../src/services/market-data";
+import { MockMarketDataProvider } from "../src/services/market-data/mock.provider";
+import { INTERVAL_SECONDS } from "../src/services/market-data/provider";
 import { decodeCursor } from "../src/services/social/cursor";
 import { TokenService } from "../src/services/token.service";
 import { socialDemoFixture, testApp } from "./helpers";
@@ -78,6 +80,72 @@ afterAll(async () => {
 });
 
 describe("feed system rows", () => {
+  it("serves full candle snapshots for every demo market at every chart interval", async () => {
+    const response = await app.request("/v1/tokens/trending?limit=50");
+    expect(response.status).toBe(200);
+    const { tokens } = z.object({ tokens: z.array(TokenSchema) }).parse(await response.json());
+    const mints = tokens.map(({ mint }) => mint);
+    const recorded = new Set(MockMarketDataProvider.mints);
+    expect(mints).toContainAllValues([
+      ...recorded,
+      ...ingested.filter((e) => e.kind === "TokenLaunched").map((e) => e.mint),
+    ]);
+    expect(new Set(mints).size).toBe(mints.length);
+    expect(tokens.map(({ volume24hUsd }) => volume24hUsd)).toEqual(
+      tokens.map(({ volume24hUsd }) => volume24hUsd).sort((a, b) => b - a),
+    );
+    const minuteBars = await db
+      .select()
+      .from(chainCandles)
+      .where(and(eq(chainCandles.source, "demo"), inArray(chainCandles.mint, mints)));
+    let gapCount = 0;
+    for (const { mint } of tokens) {
+      const minutes = minuteBars.filter((bar) => bar.mint === mint).sort((a, b) => a.time - b.time);
+      for (const [interval, step] of Object.entries(INTERVAL_SECONDS)) {
+        const response = await app.request(`/v1/tokens/${mint}/candles?interval=${interval}&limit=300`);
+        expect(response.status).toBe(200);
+        const { candles } = z.object({ candles: z.array(CandleSchema) }).parse(await response.json());
+        if (recorded.has(mint)) {
+          expect(candles).toHaveLength(Math.min(300, Math.floor((30 * 86_400) / step)));
+        } else {
+          const observed = new Map<number, CandleDto>();
+          for (const { time, open, high, low, close, volume } of minutes) {
+            const bucket = Math.floor(time / step) * step;
+            const previous = observed.get(bucket);
+            observed.set(bucket, {
+              time: bucket,
+              open: previous?.open ?? open,
+              high: Math.max(previous?.high ?? high, high),
+              low: Math.min(previous?.low ?? low, low),
+              close,
+              volume: (previous?.volume ?? 0) + volume,
+            });
+          }
+          if (!minutes.length) {
+            expect(candles).toHaveLength(0);
+            continue;
+          }
+          const first = Math.floor(minutes[0]!.time / step) * step;
+          const last = Math.floor(minutes.at(-1)!.time / step) * step;
+          expect(candles).toHaveLength(Math.min(300, 1 + (last - first) / step));
+          expect(candles.at(-1)?.time).toBe(last);
+          for (const [index, candle] of candles.entries()) {
+            const trade = observed.get(candle.time);
+            if (trade) {
+              expect(candle).toMatchObject({ ...trade, volume: expect.closeTo(trade.volume, 8) });
+            } else if (index) {
+              gapCount++;
+              const close = candles[index - 1]!.close;
+              expect(candle).toMatchObject({ open: close, high: close, low: close, close, volume: 0 });
+            }
+          }
+        }
+        expect(candles.slice(1).every(({ time }, index) => time - candles[index]!.time === step)).toBe(true);
+      }
+    }
+    expect(gapCount).toBeGreaterThan(0);
+  }, 10_000);
+
   it("upgrades every seeded trader to a bundled avatar without changing real users", async () => {
     const seeded = and(eq(users.demo, true), like(users.privyDid, "demo:agele:%"));
     const legacy = "https://api.dicebear.com/9.x/notionists/png?seed=legacy";
