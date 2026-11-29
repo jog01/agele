@@ -57,6 +57,9 @@ function setup() {
       marketCapUsd: null,
       realizedPnlUsd: realized,
       signature: crypto.randomUUID(),
+      slot: null,
+      transactionIndex: null,
+      eventIndex: null,
       executedAt: new Date(FIXED_NOW - days * 86400000),
       createdAt: new Date(FIXED_NOW),
     });

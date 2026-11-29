@@ -170,6 +170,9 @@ describe("PositionLeaderboardService", () => {
     marketCapUsd: cap === undefined ? null : String(cap),
     realizedPnlUsd: null,
     signature: crypto.randomUUID(),
+    slot: null,
+    transactionIndex: null,
+    eventIndex: null,
     executedAt: new Date(at),
     createdAt: new Date(at),
   });

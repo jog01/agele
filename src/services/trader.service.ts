@@ -16,7 +16,11 @@ const unix = (date: Date) => Math.floor(date.getTime() / 1000);
 const number = (value: bigint) => Number(formatDecimal(value));
 const invested = (episode: PositionEpisode) => number(episode.invested);
 const percent = (pnl: number, basis: number) => (basis > 0 ? (100 * pnl) / basis : 0);
-const transaction = (fill: Trade, token: { symbol: string; imageUrl: string | null }) => ({
+const transaction = (
+  episode: PositionEpisode,
+  fill: Trade,
+  token: { symbol: string; imageUrl: string | null },
+) => ({
   id: fill.id,
   signature: fill.signature,
   mint: fill.mint,
@@ -26,7 +30,7 @@ const transaction = (fill: Trade, token: { symbol: string; imageUrl: string | nu
   tokenAmount: Number(fill.tokenAmount),
   priceUsd: Number(fill.priceUsd),
   valueUsd: Number(fill.quoteAmountUsd),
-  realizedPnlUsd: fill.side === "sell" && fill.realizedPnlUsd !== null ? Number(fill.realizedPnlUsd) : null,
+  realizedPnlUsd: fill.side === "sell" ? number(episode.realizedByFill.get(fill.id) ?? 0n) : null,
   time: unix(fill.executedAt),
   marketCapUsd: fill.marketCapUsd === null ? null : Number(fill.marketCapUsd),
 });
@@ -181,7 +185,7 @@ export class TraderService {
         realizedProceedsUsd: valuation.realizedProceedsUsd,
         realizedPnlUsd: valuation.realizedPnlUsd,
         unrealizedPnlUsd: valuation.unrealizedPnlUsd,
-        fills: episode.fills.map((fill) => transaction(fill, token)),
+        fills: episode.fills.map((fill) => transaction(episode, fill, token)),
       },
     };
   }
@@ -211,7 +215,7 @@ export class TraderService {
         total: matching.length,
         totalInvestedUsd: invested(episode),
         nextPage: start + limit < matching.length ? page + 1 : null,
-        transactions: matching.slice(start, start + limit).map((fill) => transaction(fill, token)),
+        transactions: matching.slice(start, start + limit).map((fill) => transaction(episode, fill, token)),
       },
     };
   }

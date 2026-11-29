@@ -127,6 +127,13 @@
       "when": 1795941584312,
       "tag": "0017_trader_verification",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795947627324,
+      "tag": "0018_trade_execution_order",
+      "breakpoints": true
     }
   ]
 }

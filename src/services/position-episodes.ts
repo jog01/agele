@@ -12,20 +12,29 @@ export interface PositionEpisode {
   bought: bigint;
   realizedProceeds: bigint;
   realizedPnl: bigint;
+  realizedByFill: Map<string, bigint>;
   fills: Trade[];
+}
+
+function orderedFills(trades: Trade[]) {
+  const haveSlots = trades.every((trade) => trade.slot !== null);
+  return trades.toSorted(
+    (a, b) =>
+      (haveSlots ? a.slot! - b.slot! : a.executedAt.getTime() - b.executedAt.getTime()) ||
+      (a.slot ?? Number.MAX_SAFE_INTEGER) - (b.slot ?? Number.MAX_SAFE_INTEGER) ||
+      (a.transactionIndex ?? Number.MAX_SAFE_INTEGER) - (b.transactionIndex ?? Number.MAX_SAFE_INTEGER) ||
+      (a.eventIndex ?? Number.MAX_SAFE_INTEGER) - (b.eventIndex ?? Number.MAX_SAFE_INTEGER) ||
+      a.executedAt.getTime() - b.executedAt.getTime() ||
+      Number(a.side === "sell") - Number(b.side === "sell") ||
+      a.createdAt.getTime() - b.createdAt.getTime() ||
+      a.id.localeCompare(b.id),
+  );
 }
 
 export function positionEpisodes(trades: Trade[]) {
   const episodes: PositionEpisode[] = [];
   const open = new Map<string, PositionEpisode>();
-  const ordered = trades.toSorted(
-    (a, b) =>
-      a.executedAt.getTime() - b.executedAt.getTime() ||
-      a.createdAt.getTime() - b.createdAt.getTime() ||
-      Number(a.side === "sell") - Number(b.side === "sell") ||
-      a.id.localeCompare(b.id),
-  );
-  for (const trade of ordered) {
+  for (const trade of orderedFills(trades)) {
     let position = open.get(trade.mint);
     const amount = decimal(trade.tokenAmount);
     const usd = decimal(trade.quoteAmountUsd);
@@ -43,6 +52,7 @@ export function positionEpisodes(trades: Trade[]) {
           bought: 0n,
           realizedProceeds: 0n,
           realizedPnl: 0n,
+          realizedByFill: new Map(),
           fills: [],
         };
         episodes.push(position);
@@ -67,6 +77,7 @@ export function positionEpisodes(trades: Trade[]) {
           : impliedBasis;
       position.realizedProceeds += proceeds;
       position.realizedPnl += proceeds - basis;
+      position.realizedByFill.set(trade.id, proceeds - basis);
       position.quantity -= sold;
       position.costBasis -= basis;
       if (!position.quantity) {

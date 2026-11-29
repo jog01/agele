@@ -120,6 +120,9 @@ export class PgTradeRepository implements TradeRepository {
           priceUsd: formatDecimal(divide(trade.usd, trade.amount)),
           marketCapUsd: trade.marketCapUsd?.toFixed(2),
           signature: trade.signature,
+          slot: trade.slot,
+          transactionIndex: trade.transactionIndex,
+          eventIndex: trade.eventIndex,
           executedAt: new Date(trade.timestamp * 1000),
         })
         .onConflictDoNothing({ target: [trades.signature, trades.userId] })

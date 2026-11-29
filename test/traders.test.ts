@@ -651,4 +651,43 @@ describe("public trader profiles", () => {
       priceError = false;
     }
   });
+
+  it("uses the episode's realized PnL on a sell indexed before its earlier opening buy", async () => {
+    const writer = new PgTradeRepository(db);
+    for (const [side, usd, seconds] of [
+      ["sell", "150", 1],
+      ["buy", "100", 0],
+    ] as const) {
+      await writer.record({
+        userId: ids[3]!,
+        wallet: wallets[3]!,
+        mint,
+        side,
+        usd: decimal(usd),
+        symbol: "TEST",
+        name: "Test",
+        decimals: 6,
+        amount: decimal("10"),
+        quoteMint: USDC_MINT,
+        quoteAmount: decimal(usd),
+        imageUrl: null,
+        signature: crypto.randomUUID(),
+        timestamp: FIXED_NOW / 1000 - 90 * 86_400,
+        slot: 100,
+        transactionIndex: 3,
+        eventIndex: seconds,
+      });
+    }
+    const result = await request(wallets[3], `/positions/${mint}`);
+    expect(result.status).toBe(200);
+    const replay = TraderPositionSchema.parse(await result.json());
+    expect(replay.fills.map((fill) => fill.side)).toEqual(["buy", "sell"]);
+    expect(replay.realizedPnlUsd).toBe(50);
+    expect(replay.fills.at(-1)?.realizedPnlUsd).toBe(50);
+    const transactions = await request(wallets[3], `/positions/${mint}/transactions`);
+    expect(transactions.status).toBe(200);
+    expect(await transactions.json()).toMatchObject({
+      transactions: [{ side: "sell", realizedPnlUsd: 50 }, { side: "buy" }],
+    });
+  });
 });
