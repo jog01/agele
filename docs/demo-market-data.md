@@ -61,8 +61,9 @@ those tokens' real trades. Demo startup retires the old generated markets and
 their simulator trades and candles and clears the old image from matching
 metadata cache entries without touching live indexed rows.
 
-Set `DEMO_ASSET_ORIGIN` to the public API origin (HTTPS for the web client)
-on both API and feed processes. The default for backend-only local testing is
+Production startup with the demo chain requires `DEMO_ASSET_ORIGIN` to be
+the public HTTPS API origin on both the API and feed processes.
+The default for backend-only local testing is
 `http://localhost:$PORT`. The public, allowlisted
 `GET /demo/logos/{mint}.webp` route serves `image/webp`; unknown filenames
 return 404. No response shape changes: token detail, search, and new-listing or

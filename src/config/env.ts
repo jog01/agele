@@ -94,7 +94,15 @@ const EnvSchema = z
     ...v,
     CHAIN_SOURCE:
       v.YELLOWSTONE_GRPC_URL && v.YELLOWSTONE_GRPC_TOKEN ? ("solana" as const) : ("demo" as const),
-  }));
+  }))
+  .refine(
+    (v) =>
+      v.NODE_ENV !== "production" || v.CHAIN_SOURCE !== "demo" || v.DEMO_ASSET_ORIGIN?.startsWith("https://"),
+    {
+      message: "Set DEMO_ASSET_ORIGIN to the public HTTPS API origin for the production demo chain",
+      path: ["DEMO_ASSET_ORIGIN"],
+    },
+  );
 
 export type Env = z.infer<typeof EnvSchema>;
 

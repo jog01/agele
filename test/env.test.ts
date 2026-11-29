@@ -17,3 +17,30 @@ it("requires an explicit live market provider for a configured Helius webhook", 
   const live = Bun.spawnSync(command, { env: { ...env, MARKET_DATA_PROVIDER: "live" } });
   expect(live.stdout.toString().trim()).toBe("live");
 });
+
+it("requires a public HTTPS logo origin on the production demo chain", () => {
+  const command = [
+    process.execPath,
+    "-e",
+    'import {env} from "./src/config/env"; console.log(env.CHAIN_SOURCE)',
+  ];
+  const env = { PATH: process.env.PATH, NODE_ENV: "production" };
+  for (const origin of ["", "http://localhost:4000"]) {
+    const invalid = Bun.spawnSync(command, { env: { ...env, DEMO_ASSET_ORIGIN: origin } });
+    expect(invalid.exitCode).toBe(1);
+    expect(invalid.stderr.toString()).toContain("Set DEMO_ASSET_ORIGIN to the public HTTPS API origin");
+  }
+  const demo = Bun.spawnSync(command, { env: { ...env, DEMO_ASSET_ORIGIN: "https://api.example.com" } });
+  expect(demo.exitCode).toBe(0);
+  expect(demo.stdout.toString().trim()).toBe("demo");
+  const live = Bun.spawnSync(command, {
+    env: {
+      ...env,
+      YELLOWSTONE_GRPC_URL: "https://grpc.example.com",
+      YELLOWSTONE_GRPC_TOKEN: "fixture",
+      DEMO_ASSET_ORIGIN: "",
+    },
+  });
+  expect(live.exitCode).toBe(0);
+  expect(live.stdout.toString().trim()).toBe("solana");
+});
